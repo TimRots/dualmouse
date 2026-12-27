@@ -1,0 +1,6 @@
+{
+  "uuid": "second-pointer@lefthand-mouse",
+  "name": "Second pointer",
+  "description": "Part of lefthand-mouse. Lets the second pointer scroll in apps that ignore the wheel of a pen, and click and select text in kitty. Switch it on and off with: lefthand-mouse pointer enable | disable",
+  "shell-version": ["51"]
+}

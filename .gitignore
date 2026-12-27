@@ -1,5 +1,6 @@
 # build artifacts
 /lefthand-mouse-evdev
+/lefthand-mouse-pointer
 *.o
 # generated man page (rebuilt from .md via pandoc at build time)
 /man/lefthand-mouse.1

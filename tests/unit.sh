@@ -233,5 +233,131 @@ else
     printf 'skip udevadm verify (systemd < 254)\n'
 fi
 
+# --- second pointer: which link names the mouse --------------------------------
+# With a serial number the link follows the mouse; without one it names the USB port,
+# because identical twins share one by-id link.
+TWIN_LINKS="input/by-id/usb-Test_Mouse-event-mouse input/by-path/pci-0000:00:14.0-usb-0:5.1:1.0-event-mouse input/by-path/pci-0000:00:14.0-usbv2-0:5.1:1.0-event-mouse"
+SERIAL_LINKS="input/by-path/pci-x-usb-0:3:1.0-event-mouse input/by-id/usb-Test_Mouse_DEAD42-event-mouse"
+PORT_51=pci-0000:00:14.0-usb-0:5.1:1.0
+
+check "link: no serial -> USB port"            "by-path/$PORT_51-event-mouse"           "$(pick_link "$TWIN_LINKS" '' "$PORT_51")"
+check "link: serial -> follows the mouse"      "by-id/usb-Test_Mouse_DEAD42-event-mouse" "$(pick_link "$SERIAL_LINKS" DEAD42 pci-x-usb-0:3:1.0)"
+check "link: serial without by-id -> USB port" "by-path/$PORT_51-event-mouse"           "$(pick_link "$TWIN_LINKS" DEAD42 "$PORT_51")"
+pick_link "input/by-id/usb-Test_Mouse-event-mouse" '' "$PORT_51" >/dev/null; rc=$?
+check "link: a shared by-id link is refused"   "1" "$rc"
+
+v() { valid_link "$1" && echo yes || echo no; }
+check "valid link: USB port"                   yes "$(v "by-path/$PORT_51-event-mouse")"
+check "valid link: serial"                     yes "$(v by-id/usb-Test_Mouse_DEAD42-event-mouse)"
+check "valid link: no way out of /dev/input"   no  "$(v by-id/../../../etc/passwd)"
+check "valid link: no spaces"                  no  "$(v 'by-id/a b')"
+check "valid link: not a bare node"            no  "$(v event5)"
+
+if command -v systemd-escape >/dev/null; then
+    link="by-path/$PORT_51-event-mouse"; unit=$(link_to_unit "$link")
+    check "unit name of a link"                 'lefthand-mouse-pointer@by\x2dpath-pci\x2d0000:00:14.0\x2dusb\x2d0:5.1:1.0\x2devent\x2dmouse.service' "$unit"
+    check "unit name gives the link back"       "$link" "$(unit_to_link "$unit")"
+fi
+
+check "USB port from a path"                   "5.1" "$(usb_port "$PORT_51")"
+check "USB port from a usbv2 link"             "5.1" "$(usb_port by-path/pci-0000:00:14.0-usbv2-0:5.1:1.0-event-mouse)"
+check "no USB port for other buses"            ""    "$(usb_port platform-i8042-serio-1)"
+
+# --- second pointer: which mice have one ----------------------------------------
+# systemd puts quotes and double backslashes into the Wants list, but not into list-units.
+units_from() { # wants  list-units -> what pointer_units makes of it
+    ( is_root() { false; }
+      systemctl() { case "$*" in *Wants*) printf '%s\n' "$WANTS";; *) printf '%s\n' "$LOADED";; esac; }
+      WANTS=$1 LOADED=$2; pointer_units )
+}
+UNIT_A='lefthand-mouse-pointer@by\x2did-a.service' UNIT_B='lefthand-mouse-pointer@by\x2dpath-b.service' UNIT_C='lefthand-mouse-pointer@by\x2dpath-c.service'
+quoted() { printf '"%s"' "${1//\\/\\\\}"; }
+check "units: enabled or running, each once"   "$(printf '%s\n' "$UNIT_A" "$UNIT_B" "$UNIT_C")" \
+    "$(units_from "other.service $(quoted "$UNIT_A") $(quoted "$UNIT_B")" \
+        "$(printf '%s loaded active running Text\n%s loaded active running Text' "$UNIT_B" "$UNIT_C")")"
+check "units: none"                            "" "$(units_from 'other.service' '')"
+check "units: root has none"                   "" "$(is_root() { true; }; systemctl() { echo "$UNIT_A"; }; pointer_units)"
+
+state_of() { # ActiveState StatusText ExecMainStatus
+    ( unit_prop() { case $2 in ActiveState) echo "$A";; StatusText) echo "$T";; ExecMainStatus) echo "$C";; esac; }
+      A=$1 T=$2 C=$3; pointer_state any )
+}
+check "state: what the program says"           "PAUSED (another session is on screen)" "$(state_of active 'PAUSED (another session is on screen)' 0)"
+check "state: silent start"                    "STARTING" "$(state_of active '' 0)"
+check "state: failure names the next step"     "FAILED (no access to the mouse or to /dev/uinput; run: lefthand-mouse doctor)" "$(state_of failed '' 5)"
+check "state: stopped"                         "OFF (run: lefthand-mouse pointer enable)" "$(state_of inactive '' 0)"
+
+# --- second pointer: GNOME's list of extensions -----------------------------------
+X="'second-pointer@lefthand-mouse'"
+check "list: add to an empty list"             "[$X]"                 "$(edit_list add "$X" '@as []')"
+check "list: add keeps the others"             "['a@b', 'c@d', $X]"   "$(edit_list add "$X" "['a@b', 'c@d']")"
+check "list: add once"                         "['a@b', $X]"          "$(edit_list add "$X" "['a@b', $X]")"
+check "list: remove keeps the others"          "['a@b', 'c@d']"       "$(edit_list remove "$X" "['a@b', $X, 'c@d']")"
+check "list: remove the last one"              "@as []"               "$(edit_list remove "$X" "[$X]")"
+check "list: remove what is not there"         "['a@b']"              "$(edit_list remove "$X" "['a@b']")"
+
+# --- second pointer: refusals come before any change --------------------------------
+# Every command that changes something fails the test when it is reached.
+refuse() { # root(true|false)  desktop  session type  program present(true|false)
+    ( set -e
+      is_root() { "$ROOT"; }
+      pointer_program() { "$PROGRAM"; }
+      systemctl() { echo "CHANGED: systemctl $*"; }
+      gsettings() { echo "CHANGED: gsettings $*"; }
+      ROOT=$1 XDG_CURRENT_DESKTOP=$2 XDG_SESSION_TYPE=$3 PROGRAM=$4
+      pointer_enable --path "$PORT_51" 2>&1 ); echo "exit $?"
+}
+check "refuse: with sudo"        "lefthand-mouse: Run this without sudo. The second pointer belongs to your own session.
+exit 2"                                                                "$(refuse true GNOME wayland true)"
+check "refuse: other desktop"    "lefthand-mouse: A second pointer needs GNOME on Wayland. This session is KDE on wayland. Nothing was changed.
+exit 8"                                                                "$(refuse false KDE wayland true)"
+check "refuse: GNOME on X11"     "exit 8"                              "$(refuse false ubuntu:GNOME x11 true | tail -1)"
+check "refuse: not installed"    "exit 2"                              "$(refuse false ubuntu:GNOME wayland false | tail -1)"
+
+refuse_t3() {
+    ( set -e
+      need_pointer_session() { :; }; resolve_helper() { :; }; need_input_access() { :; }; pointer_units() { :; }
+      resolve_node() { echo /dev/input/event9; }
+      get_facts() { NAME="Test Mouse" SERIAL=DEAD42 UVENDOR=046d UMODEL=c077 IDPATH=$PORT_51; }
+      covered_by() { echo serial:DEAD42; }          # tier=T3 in $TMPRULES
+      systemctl() { echo "CHANGED: systemctl $*"; }
+      RULES_FILE="$TMPRULES"
+      pointer_enable --path "$PORT_51" 2>&1 ); echo "exit $?"
+}
+check "refuse: mouse on the swap service (T3)" "Found: Test Mouse (USB port 5.1)
+lefthand-mouse: This mouse runs through the swap service (tier T3) and cannot have its own pointer yet. Nothing was changed.
+exit 10"                                                               "$(refuse_t3)"
+
+# --- second pointer: turning off always works ----------------------------------------
+# Two mice have their own pointer. Nothing can be read from them: the helper is missing.
+turn_off() { # $1=what readlink says about both links  $@=arguments
+    ( set -e
+      NODE=$1; shift
+      is_root() { false; }
+      readlink() { echo "$NODE"; }
+      resolve_helper() { die 2 "helper not found"; }
+      pointer_units() { link_to_unit by-id/usb-Test_Mouse_DEAD42-event-mouse; link_to_unit "by-path/$PORT_51-event-mouse"; }
+      pointer_cleanup() { echo cleanup; }
+      systemctl() { :; }
+      pointer_disable "$@" 2>&1 ); echo "exit $?"
+}
+if command -v systemd-escape >/dev/null; then
+    off_serial="Off: by-id/usb-Test_Mouse_DEAD42-event-mouse moves the main pointer again."
+    off_port="Off: mouse at USB port 5.1 moves the main pointer again."
+    done_ok=$'cleanup\nexit 0'
+    check "off: serial number, not plugged in"  "$off_serial"$'\n'"$done_ok"                "$(turn_off '' --serial DEAD42)"
+    check "off: USB port, not plugged in"       "$off_port"$'\n'"$done_ok"                  "$(turn_off '' --path "$PORT_51")"
+    check "off: all"                            "$off_serial"$'\n'"$off_port"$'\n'"$done_ok" "$(turn_off '' --all)"
+    for node in /dev/input/event*; do
+        [[ -e "$node" ]] || continue
+        check "off: all, mice not readable"     "$off_serial"$'\n'"$off_port"$'\n'"$done_ok" "$(turn_off "$node" --all)"
+        break
+    done
+    check "off: two mice, none named"           "exit 4"                                  "$(turn_off '' | tail -1)"
+fi
+
+# A closed terminal must not stop a command halfway.
+check "messages: closed terminal"  "still here"  "$( (set -e; note lost; say lost; echo "still here" >&3) 3>&1 >&- 2>&- )"
+
 echo
 if [[ $fails -eq 0 ]]; then echo "all unit tests passed"; else echo "$fails unit test(s) failed"; exit 1; fi

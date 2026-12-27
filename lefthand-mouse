@@ -10,6 +10,8 @@
 #   lefthand-mouse reapply
 #   lefthand-mouse doctor  [--fix] [--click] [--upgrade]
 #   lefthand-mouse status
+#   lefthand-mouse pointer enable [<same selectors>]          second pointer (GNOME)
+#   lefthand-mouse pointer disable [<same selectors>|--all]
 #   lefthand-mouse --version
 #
 # See lefthand-mouse(1).
@@ -22,12 +24,14 @@ SCHEMA=1
 
 # Exit codes
 E_USAGE=2; E_NODEV=3; E_AMBIG=4; E_NOROOT=5; E_VERIFY=6; E_BADDEV=7
+E_DESKTOP=8; E_UNCONFIRMED=9; E_BUSY=10
 
 die() { local c=$1; shift; printf 'lefthand-mouse: %s\n' "$*" >&2; exit "$c"; }
 # note() = diagnostics/progress -> stderr.  say() = the command's actual output
-# -> stdout, so `status | grep ACTIVE` and friends work.
-note() { printf '%s\n' "$*" >&2; }
-say()  { printf '%s\n' "$*"; }
+# -> stdout, so `status | grep ACTIVE` and friends work. A closed terminal must not
+# stop the work halfway, hence '|| true'.
+note() { printf '%s\n' "$*" >&2 || true; }
+say()  { printf '%s\n' "$*" || true; }
 
 # Locate the privileged helper (installed on PATH, or alongside this script in a
 # dev checkout, or via $LHM_HELPER).
@@ -424,6 +428,8 @@ cmd_list() {
         printf '    id:         %s:%s   path: %s\n' "$VENDOR" "$PRODUCT" "${IDPATH:-—}"
         printf '    serial:     %s\n' "${SERIAL:-—}"
         printf '    remappable: %s   state: %s\n' "$REMAPPABLE" "$STATE"
+        local unit; unit=$(pointer_unit_of "$n")
+        [[ -z "$unit" ]] || printf '    pointer:    its own — %s\n' "$(pointer_state "$unit")"
         printf '    select:     %s\n\n' "$sel"
     done < <(all_nodes)
     [[ $any == 1 ]] || note "no pointer devices found"
@@ -558,7 +564,9 @@ cmd_disable() {
 
 cmd_status() {
     resolve_helper; need_input_access
-    if [[ ! -f "$RULES_FILE" ]]; then note "no devices configured (run: lefthand-mouse enable)"; else
+    if [[ ! -f "$RULES_FILE" ]]; then
+        [[ -n "$(pointer_units)" ]] || note "no devices configured (run: lefthand-mouse enable)"
+    else
         say "configured (${RULES_FILE}):"
         local id tier node verdict
         while read -r id; do
@@ -583,7 +591,9 @@ cmd_status() {
         local n; while read -r n; do [[ -z "$n" ]] && continue
             get_facts "$n"; printf '  %-18s %-28s %s\n' "$n" "$NAME" "$STATE"
         done < <(all_nodes)
+        say ""
     fi
+    pointer_status
     # GNOME global left-handed conflict (best-effort; read as the desktop user).
     local lh="" u="${SUDO_USER:-}"
     if [[ -n "$u" ]]; then lh=$(sudo -u "$u" gsettings get org.gnome.desktop.peripherals.mouse left-handed 2>/dev/null || true)
@@ -636,8 +646,11 @@ cmd_doctor() {
         *) die "$E_USAGE" "doctor: unknown arg '$1'";;
     esac; shift; done
     [[ $click == 0 || $fix == 1 ]] || die "$E_USAGE" "doctor: --click only makes sense with --fix"
-    if [[ $fix == 1 ]]; then need_root; else need_input_access; fi
-    [[ -f "$RULES_FILE" ]] || die "$E_NODEV" "nothing configured (run: lefthand-mouse enable)"
+    if [[ $fix == 1 ]]; then need_root; else need_input_access; pointer_doctor; fi
+    if [[ ! -f "$RULES_FILE" ]]; then
+        [[ $fix == 1 || -z "$(pointer_units)" ]] || return 0      # only second pointers are set up
+        die "$E_NODEV" "nothing configured (run: lefthand-mouse enable)"
+    fi
 
     local id node n tier lbl cands cand problems=0 repaired=0
     while read -r id; do
@@ -709,6 +722,402 @@ cmd_doctor() {
     else note "$problems problem(s) found; re-run with --fix to repair"; fi
 }
 
+# ---- second pointer (GNOME on Wayland) ----------------------------------------
+#
+# 'pointer enable' gives one mouse a pointer of its own. All of this belongs to the
+# desktop user, never to root. A systemd user service, named after the mouse's link
+# under /dev/input, runs 'pointer run', which prepares GNOME and then becomes the
+# program lefthand-mouse-pointer. The enabled service is the saved setting.
+
+POINTER_UNIT=lefthand-mouse-pointer
+POINTER_EXT=second-pointer@lefthand-mouse
+# The program's virtual pen has the ids 4c48:0002; GNOME keeps settings per pen.
+POINTER_PEN=org.gnome.desktop.peripherals.tablet:/org/gnome/desktop/peripherals/tablets/4c48:0002/
+POINTER_STYLUS="${XDG_CONFIG_HOME:-${HOME:-}/.config}/libwacom/lefthand-mouse.stylus"
+POINTER_CONFIRM_DIR="${XDG_RUNTIME_DIR:-/run/user/${UID:-0}}/lefthand-mouse"
+POINTER_CLICK_SECONDS=30
+POINTER_CONFIRM_SECONDS=20
+
+is_root() { [[ ${EUID:-$(id -u)} -eq 0 ]]; }
+
+pointer_program() { # echoes the path of the program (installed, or in a dev checkout)
+    if [[ -n "${LHM_POINTER_HELPER:-}" ]]; then printf '%s\n' "$LHM_POINTER_HELPER"; return; fi
+    command -v lefthand-mouse-pointer && return
+    local d; d=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+    [[ -x "$d/lefthand-mouse-pointer" ]] && printf '%s\n' "$d/lefthand-mouse-pointer"
+}
+
+# Refuse early, before anything changes.
+need_pointer_session() {
+    if is_root; then
+        die "$E_USAGE" "Run this without sudo. The second pointer belongs to your own session."
+    fi
+    local desktop=${XDG_CURRENT_DESKTOP:-unknown} kind=${XDG_SESSION_TYPE:-unknown}
+    if [[ ":$desktop:" != *:GNOME:* || "$kind" != wayland ]]; then
+        die "$E_DESKTOP" "A second pointer needs GNOME on Wayland. This session is $desktop on $kind. Nothing was changed."
+    fi
+    pointer_program >/dev/null || die "$E_USAGE" "The program lefthand-mouse-pointer is not installed. Build it with libinput-devel present ('make'), then 'sudo make install'."
+    if [[ ! -w /dev/uinput ]]; then
+        die "$E_NOROOT" "Your user may not create virtual input devices (/dev/uinput). Nothing was changed."
+    fi
+}
+
+# Echo the mouse's stable link, relative to /dev/input. With a serial number the link
+# follows the mouse (by-id). Without one it names the USB port (by-path), because
+# identical twins share one by-id name. Pure (no I/O) so it can be unit-tested offline.
+pick_link() { # $1=links from udev (space separated) $2=serial $3=ID_PATH
+    local l links; read -ra links <<<"$1"
+    if [[ -n "$2" ]]; then
+        for l in "${links[@]}"; do
+            if [[ "$l" == input/by-id/*"$2"*-event-mouse ]]; then printf '%s\n' "${l#input/}"; return 0; fi
+        done
+    fi
+    for l in "${links[@]}"; do
+        if [[ -n "$3" && "$l" == "input/by-path/$3-event-mouse" ]]; then printf '%s\n' "${l#input/}"; return 0; fi
+    done
+    return 1
+}
+
+valid_link() { [[ $1 =~ ^by-(id|path)/[A-Za-z0-9:._+-]+$ ]]; }
+link_to_unit() { systemd-escape --template="$POINTER_UNIT@.service" -- "$1"; }
+unit_to_link() { systemd-escape --unescape --template="$POINTER_UNIT@.service" -- "$1"; }
+
+usb_port() { [[ "$1" =~ -usb(v[0-9]+)?-[0-9]+:([0-9.]+): ]] && printf '%s' "${BASH_REMATCH[2]}"; } # $1=ID_PATH or link
+
+# "Optical Mouse (USB port 5.1)" from the current facts.
+mouse_title() {
+    local port; port=$(usb_port "$IDPATH") || true
+    printf '%s%s' "$NAME" "${port:+ (USB port $port)}"
+}
+
+# Every second pointer that is set up or running: unit names. Nothing for root, who has none.
+# (list-unit-files does not know instances; the target that starts them does.)
+pointer_units() {
+    is_root && return 0
+    local wants units
+    wants=$(systemctl --user show -p Wants --value graphical-session.target 2>/dev/null) || true
+    units=$(systemctl --user list-units --all --full --plain --no-legend "$POINTER_UNIT@*.service" 2>/dev/null) || true
+    wants=${wants//\"/}; wants=${wants//\\\\/\\}          # systemd quotes and escapes this list
+    printf '%s\n' "$wants" "$units" | tr ' ' '\n' | grep "^$POINTER_UNIT@" | sort -u || true
+}
+
+pointer_unit_of() { # $1=node -> its unit when it has a second pointer, else nothing
+    local u
+    while read -r u; do
+        [[ -n "$u" ]] || continue
+        if [[ "$(readlink -f "/dev/input/$(unit_to_link "$u")")" == "$1" ]]; then printf '%s\n' "$u"; return 0; fi
+    done < <(pointer_units)
+}
+
+unit_title() { # $1=unit -> name of its mouse, or its place when it is not plugged in or not readable
+    local link node title port; link=$(unit_to_link "$1"); node=$(readlink -f "/dev/input/$link" || true)
+    if [[ "$node" == /dev/input/event* && -e "$node" ]] && title=$( (resolve_helper; get_facts "$node"; mouse_title) 2>/dev/null); then
+        printf '%s' "$title"
+    elif port=$(usb_port "$link"); then printf 'mouse at USB port %s' "$port"
+    else printf '%s' "$link"; fi
+}
+
+unit_prop() { systemctl --user show -p "$2" --value -- "$1" 2>/dev/null || true; } # $1=unit $2=property
+
+# One line for people. The program reports ON, PAUSED and so on through systemd.
+pointer_state() { # $1=unit
+    local text; text=$(unit_prop "$1" StatusText)
+    case $(unit_prop "$1" ActiveState) in
+        active)     printf '%s' "${text:-STARTING}";;
+        activating) printf 'STARTING';;
+        failed)     printf 'FAILED (%s)' "$(pointer_failure "$(unit_prop "$1" ExecMainStatus)")";;
+        *)          printf 'OFF (run: lefthand-mouse pointer enable)';;
+    esac
+}
+
+pointer_failure() { # $1=exit code -> reason and next step
+    case $1 in
+        "$E_NOROOT")  printf 'no access to the mouse or to /dev/uinput; run: lefthand-mouse doctor';;
+        "$E_DESKTOP") printf 'this session is not GNOME on Wayland';;
+        "$E_BUSY")    printf 'another program holds the mouse; stop that program, then run: lefthand-mouse pointer enable';;
+        *)            printf "see: journalctl --user -u '%s@*'" "$POINTER_UNIT";;
+    esac
+}
+
+edit_list() { # $1=add|remove $2=quoted item $3=GVariant list of strings -> the new list
+    local items=${3#@as }; items=${items#[}; items=${items%]}
+    if [[ $1 == add ]]; then
+        if [[ "$items" == *"$2"* ]]; then printf '%s' "$3"; else printf '[%s]' "${items:+$items, }$2"; fi
+        return
+    fi
+    items=$(sed 's/, /\n/g' <<<"$items" | grep -vxF -- "$2" || true)
+    if [[ -z "$items" ]]; then printf '@as []'; else printf '[%s]' "${items//$'\n'/, }"; fi
+}
+
+# Does our extension answer inside GNOME Shell?
+extension_active() {
+    [[ -n "$(busctl --user --no-legend introspect lefthand_mouse.SecondPointer /lefthand_mouse/SecondPointer lefthand_mouse.SecondPointer 2>/dev/null)" ]]
+}
+
+# GNOME acts on these lists at once, but it looks for new extensions only at login. The
+# command 'gnome-extensions' refuses one that GNOME does not know yet.
+switch_extension() { # $1=enable|disable
+    local key action old new
+    for key in enabled-extensions disabled-extensions; do
+        action=remove; [[ $1 == enable && $key == enabled-extensions ]] && action=add
+        old=$(gsettings get org.gnome.shell "$key" 2>/dev/null) || continue
+        new=$(edit_list "$action" "'$POINTER_EXT'" "$old")
+        [[ "$new" == "$old" ]] || gsettings set org.gnome.shell "$key" "$new"
+    done
+}
+
+# Why the extension does not run and what to do: one line, empty when all is well.
+extension_problem() {
+    extension_active && return 0
+    local effect="so the wheel does nothing in kitty, Chromium and Qt apps" state
+    state=$(LC_ALL=C gnome-extensions info "$POINTER_EXT" 2>/dev/null | sed -n 's/^ *State: //p') || true
+    if [[ -z "$state" ]]; then
+        printf 'Log out and in once. After that the wheel also works in kitty, Chromium and Qt apps.'
+    elif [[ "$state" == "OUT OF DATE" ]]; then
+        printf 'The extension was not made for this GNOME version, %s. Look for a newer lefthand-mouse.' "$effect"
+    elif [[ "$state" == ERROR ]]; then
+        printf 'The extension has an error, %s. See: gnome-extensions info %s' "$effect" "$POINTER_EXT"
+    elif [[ "$(gsettings get org.gnome.shell disable-user-extensions 2>/dev/null)" == true ]]; then
+        printf 'GNOME extensions are switched off, %s. Switch them on: gsettings set org.gnome.shell disable-user-extensions false' "$effect"
+    else
+        printf 'The extension is switched off, %s. Switch it on: gnome-extensions enable %s' "$effect" "$POINTER_EXT"
+    fi
+}
+
+write_stylus() {
+    mkdir -p "$(dirname "$POINTER_STYLUS")"
+    cat > "$POINTER_STYLUS" <<'STYLUS'
+# Written by 'lefthand-mouse pointer', removed by 'lefthand-mouse pointer disable'.
+# Tells libinput that our virtual pen has a scroll wheel. libinput looks up every pen
+# under the id 0x56a, plus the tool number that the pen reports.
+[0x56a:0x4c4802]
+Name=Lefthand pointer
+Group=lefthand
+Type=General
+EraserType=None
+HasLens=false
+HasWheel=true
+Buttons=3
+Axes=Tilt;
+STYLUS
+}
+
+# Remove what 'pointer run' has set up. Only when no second pointer is left.
+pointer_cleanup() {
+    [[ -z "$(pointer_units)" ]] || return 0
+    gsettings reset-recursively "$POINTER_PEN" 2>/dev/null || true
+    rm -f "$POINTER_STYLUS"; rmdir "$(dirname "$POINTER_STYLUS")" 2>/dev/null || true
+    switch_extension disable
+}
+
+# Internal, started by the service: wait for the mouse, prepare GNOME, become the program.
+pointer_run() { # $1=link
+    local link=${1:-} program node
+    valid_link "$link" || die "$E_USAGE" "pointer run: bad link '$link'"
+    program=$(pointer_program) || die "$E_USAGE" "lefthand-mouse-pointer is not installed"
+    if [[ ! -e "/dev/input/$link" ]]; then
+        systemd-notify --status="WAITING (mouse not plugged in)" 2>/dev/null || true
+        # 'udevadm wait' needs systemd 251
+        udevadm wait "/dev/input/$link" 2>/dev/null || until [[ -e "/dev/input/$link" ]]; do sleep 2; done
+    fi
+    node=$(readlink -f "/dev/input/$link")
+
+    gsettings set "$POINTER_PEN" mapping relative || die "$E_DESKTOP" "GNOME's tablet settings are missing"
+    write_stylus
+
+    local mouse=org.gnome.desktop.peripherals.mouse args=(--gnome)
+    args+=(--speed "$(gsettings get "$mouse" speed)" --accel "$(gsettings get "$mouse" accel-profile | tr -d "'")")
+    [[ "$(gsettings get "$mouse" natural-scroll)" == true ]] && args+=(--natural-scroll)
+    [[ "$(gsettings get "$mouse" left-handed)" == true ]] && args+=(--left-handed)
+    [[ "$(gsettings get "$mouse" middle-click-emulation)" == true ]] && args+=(--middle-emulation)
+    [[ -e "$POINTER_CONFIRM_DIR/$(link_to_unit "$link")" ]] && args+=(--confirm "$POINTER_CONFIRM_SECONDS")
+    exec "$program" "${args[@]}" "$node"
+}
+
+pointer_select() { # $@=selector arguments; sets SEL_KIND SEL_VAL
+    SEL_KIND=""; SEL_VAL=""
+    while [[ $# -gt 0 ]]; do case $1 in
+        --click)  SEL_KIND=click;;
+        --vidpid) SEL_KIND=vidpid; SEL_VAL=${2:?}; shift;;
+        --serial) SEL_KIND=serial; SEL_VAL=${2:?}; shift;;
+        --path)   SEL_KIND=path;   SEL_VAL=${2:?}; shift;;
+        --name)   SEL_KIND=name;   SEL_VAL=${2:?}; shift;;
+        *) die "$E_USAGE" "pointer: unknown arg '$1'";;
+    esac; shift; done
+}
+
+pointer_enable() {
+    pointer_select "$@"; need_pointer_session; resolve_helper; need_input_access
+    local node unit
+    if [[ "${SEL_KIND:-click}" == click ]]; then
+        # Our program holds these mice, so a click on them cannot be seen here.
+        while read -r unit; do
+            [[ -z "$unit" ]] || note "Already with its own pointer: $(unit_title "$unit")"
+        done < <(pointer_units)
+        note "Click a button on the mouse that gets its own pointer..."
+        # --foreground: Ctrl+C must reach the helper too, because it holds all mice meanwhile.
+        node=$(timeout --foreground "$POINTER_CLICK_SECONDS" "$HELPER" detect 2>/dev/null | sed -n 's/^NODE=//p') || true
+        [[ -n "$node" ]] || die "$E_UNCONFIRMED" "No click seen. Nothing was changed."
+    else
+        node=$(resolve_node "$SEL_KIND" "$SEL_VAL")
+    fi
+    get_facts "$node"
+    local title id link problem; title=$(mouse_title)
+    note "Found: $title"
+
+    id=$(covered_by "$SERIAL" "$UVENDOR" "$UMODEL" "$IDPATH" || true)
+    if [[ -n "$id" && "$(block_tier "$id")" == T3 ]]; then
+        die "$E_BUSY" "This mouse runs through the swap service (tier T3) and cannot have its own pointer yet. Nothing was changed."
+    fi
+    link=$(pick_link "$(udevadm info -q symlink -n "$node")" "$SERIAL" "$IDPATH") && valid_link "$link" \
+        || die "$E_BADDEV" "This mouse has no fixed name under /dev/input, so it cannot be found again later. Nothing was changed."
+    unit=$(link_to_unit "$link")
+    if [[ "$(unit_prop "$unit" ActiveState)" == active && "$(unit_prop "$unit" StatusText)" != WAITING* ]]; then
+        switch_extension enable
+        systemctl --user enable --quiet -- "$unit"
+        say "On: $title already has its own pointer. Turn it off: lefthand-mouse pointer disable"
+        problem=$(extension_problem); [[ -z "$problem" ]] || say "$problem"
+        return 0
+    fi
+
+    switch_extension enable
+    # The program itself waits for the click, so also a closed terminal ends with a normal mouse.
+    mkdir -p "$POINTER_CONFIRM_DIR"; : > "$POINTER_CONFIRM_DIR/$unit"
+    trap '' HUP
+    trap 'rm -f "$POINTER_CONFIRM_DIR/$unit"; systemctl --user stop -- "$unit"; pointer_cleanup; note "Stopped. The mouse works as before and nothing was saved."; exit 130' INT TERM
+    systemctl --user reset-failed -- "$unit" 2>/dev/null || true
+    systemctl --user start -- "$unit" || true
+    pointer_wait "$unit" STARTING
+    if [[ "$(pointer_state "$unit")" == TRIAL* ]]; then
+        note "A second pointer is now near the top left of your main screen."
+        note "Click once with it within $POINTER_CONFIRM_SECONDS seconds to keep it. This click does nothing else."
+        pointer_wait "$unit" TRIAL
+    fi
+    rm -f "$POINTER_CONFIRM_DIR/$unit"
+
+    local state code; state=$(pointer_state "$unit"); code=$(unit_prop "$unit" ExecMainStatus)
+    if [[ "$state" == ON ]]; then
+        systemctl --user enable --quiet -- "$unit"
+        trap - INT TERM
+        say "On: $title has its own pointer. It starts with your session. Turn it off: lefthand-mouse pointer disable"
+        problem=$(extension_problem); [[ -z "$problem" ]] || say "$problem"
+        return 0
+    fi
+    # systemd forgets the exit code of a unit that ended well, and "no click" counts as that.
+    [[ "$(unit_prop "$unit" ActiveState)" != inactive ]] || code=$E_UNCONFIRMED
+    systemctl --user stop -- "$unit" 2>/dev/null || true
+    systemctl --user reset-failed -- "$unit" 2>/dev/null || true
+    pointer_cleanup
+    trap - INT TERM
+    if [[ "$code" == "$E_UNCONFIRMED" ]]; then
+        die "$E_UNCONFIRMED" "No click seen. The mouse works as before and nothing was saved. No second pointer on screen? Run: lefthand-mouse doctor"
+    fi
+    [[ "$code" =~ ^[1-9][0-9]*$ ]] || code=1
+    die "$code" "It did not start: $(pointer_failure "$code"). The mouse works as before and nothing was saved."
+}
+
+# Wait while the state begins with this word. The program has its own time limits; this
+# one only guards against a program that hangs.
+pointer_wait() { # $1=unit $2=word
+    local i
+    for ((i = 0; i < (POINTER_CONFIRM_SECONDS + 15) * 10; i++)); do
+        [[ "$(pointer_state "$1")" == "$2"* ]] || return 0
+        sleep 0.1
+    done
+}
+
+pointer_disable() {
+    is_root && die "$E_USAGE" "Run this without sudo. The second pointer belongs to your own session."
+    local units=() u title none="No mouse has its own pointer."
+    mapfile -t units < <(pointer_units)
+    if [[ "${1:-}" == --all ]]; then
+        shift; [[ $# -eq 0 ]] || die "$E_USAGE" "pointer disable: unknown arg '$1'"
+    elif [[ $# -gt 0 ]]; then
+        pointer_select "$@"
+        [[ "$SEL_KIND" != click ]] || die "$E_USAGE" "pointer disable: a click cannot choose here; use --path, --serial, --vidpid, --name or --all"
+        local node match=""
+        # By port or serial number: works for a mouse that is not plugged in, too.
+        for u in "${units[@]}"; do
+            case "$SEL_KIND $(unit_to_link "$u")" in
+                "path by-path/$SEL_VAL-event-mouse" | "serial by-id/"*"$SEL_VAL"*"-event-mouse") match=$u;;
+            esac
+        done
+        if [[ -z "$match" ]]; then
+            resolve_helper; need_input_access
+            node=$(resolve_node "$SEL_KIND" "$SEL_VAL")
+            match=$(pointer_unit_of "$node")
+        fi
+        units=(${match:+"$match"}); none="This mouse has no pointer of its own."
+    elif [[ ${#units[@]} -gt 1 ]]; then
+        for u in "${units[@]}"; do note "  $(unit_title "$u")"; done
+        die "$E_AMBIG" "${#units[@]} mice have their own pointer; name one (see 'lefthand-mouse list') or use --all"
+    fi
+    if [[ ${#units[@]} -eq 0 ]]; then
+        pointer_cleanup
+        say "$none Nothing to turn off."
+        return 0
+    fi
+    for u in "${units[@]}"; do
+        title=$(unit_title "$u")
+        systemctl --user disable --quiet --now -- "$u"
+        systemctl --user reset-failed -- "$u" 2>/dev/null || true
+        say "Off: $title moves the main pointer again."
+    done
+    pointer_cleanup
+}
+
+pointer_status() {
+    local units=() u problem
+    mapfile -t units < <(pointer_units)
+    [[ ${#units[@]} -gt 0 ]] || return 0
+    say "with their own pointer:"
+    for u in "${units[@]}"; do printf '  %-48s %s\n' "$(unit_title "$u")" "$(pointer_state "$u")"; done
+    problem=$(extension_problem); [[ -z "$problem" ]] || say "  $problem"
+}
+
+# Checks for the second pointer, in the order in which things depend on each other.
+# Silent on a computer where nobody can or does use one.
+pointer_doctor() {
+    is_root && return 0
+    local desktop=${XDG_CURRENT_DESKTOP:-unknown} kind=${XDG_SESSION_TYPE:-unknown}
+    local units=() u link port gnome=0 program=0
+    mapfile -t units < <(pointer_units)
+    [[ ":$desktop:" == *:GNOME:* && "$kind" == wayland ]] && gnome=1
+    pointer_program >/dev/null && program=1
+    [[ ${#units[@]} -gt 0 || $gnome$program == 11 ]] || return 0
+
+    say "second pointer:"
+    if [[ $gnome == 1 ]]; then say "  ok: GNOME on Wayland"
+    else say "  broken: this session is $desktop on $kind; a second pointer needs GNOME on Wayland"; fi
+    if [[ $program == 1 ]]; then say "  ok: program installed"
+    else say "  broken: the program lefthand-mouse-pointer is not installed"; fi
+    if [[ -w /dev/uinput ]]; then say "  ok: your user may create virtual input devices"
+    else say "  broken: your user may not create virtual input devices (/dev/uinput)"; fi
+    if [[ ${#units[@]} -gt 0 ]]; then
+        u=$(extension_problem)
+        if [[ -z "$u" ]]; then say "  ok: extension active"; else say "  note: $u"; fi
+        for u in "${units[@]}"; do
+            say "  $(unit_title "$u"): $(pointer_state "$u")"
+            link=$(unit_to_link "$u"); port=${link#by-path/}
+            [[ "$(unit_prop "$u" StatusText)" == WAITING* && "$port" != "$link" ]] || continue
+            say "    Plug it into the same USB port. To use another port, run these two commands:"
+            say "      lefthand-mouse pointer disable --path ${port%-event-mouse}"
+            say "      lefthand-mouse pointer enable"
+        done
+    fi
+    say "  log: journalctl --user -u '$POINTER_UNIT@*'"
+    say ""
+}
+
+cmd_pointer() {
+    case "${1:-}" in
+        enable)  shift; pointer_enable "$@";;
+        disable) shift; pointer_disable "$@";;
+        run)     shift; pointer_run "$@";;
+        *) die "$E_USAGE" "usage: lefthand-mouse pointer enable|disable [SELECTOR|--all]";;
+    esac
+}
+
 main() {
     case "${1:-}" in
         list)     shift; cmd_list "$@";;
@@ -717,6 +1126,7 @@ main() {
         reapply)  shift; cmd_reapply "$@";;
         doctor)   shift; cmd_doctor "$@";;
         status)   shift; cmd_status "$@";;
+        pointer)  shift; cmd_pointer "$@";;
         --version|-V) echo "lefthand-mouse $VERSION";;
         -h|--help|"") cat >&2 <<EOF
 lefthand-mouse $VERSION — make one mouse left-handed (X11 + Wayland)
@@ -728,13 +1138,18 @@ lefthand-mouse $VERSION — make one mouse left-handed (X11 + Wayland)
   doctor  [--fix] [--click]  diagnose inactive rules; --fix re-points a moved mouse
                              (--click to pick between identical twins by hand)
   status                     show configured devices, whether each is ACTIVE, + live state
+  pointer enable [SELECTOR]  give the selected mouse its own, second pointer (GNOME on
+                             Wayland; without sudo)
+  pointer disable [SELECTOR|--all]
+                             let it move the main pointer again
   --version
 
 SELECTOR: --click | --vidpid V:P | --serial S | --path IDPATH | --name "NAME"
 opts:     --tier T1|T2|T3    --label NAME    --pin-port    --dry-run
 
 'list', 'status' and 'doctor' (without --fix) run without root if you are in the
-'input' group; the commands that change configuration still need root.
+'input' group; the commands that change configuration still need root, except
+'pointer', which belongs to your own session.
 EOF
             [[ -n "${1:-}" ]] && exit 0 || exit "$E_USAGE";;
         *) die "$E_USAGE" "unknown command '${1}'";;

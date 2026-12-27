@@ -1,0 +1,26 @@
+[Unit]
+Description=Second pointer for the mouse at /dev/input/%I
+Documentation=man:lefthand-mouse(1)
+# User service. 'lefthand-mouse pointer enable' switches it on; the instance name is
+# the escaped link under /dev/input that belongs to the mouse.
+PartOf=graphical-session.target
+# After= also keeps this service from delaying the login.
+After=graphical-session.target
+
+[Service]
+Type=exec
+NotifyAccess=all
+ExecStart=@BINDIR@/lefthand-mouse pointer run %I
+# The program ends when the mouse is unplugged; the next start waits for it.
+Restart=always
+RestartSec=1
+# Exit codes that a new start cannot repair: 2 usage, 5 no access, 8 not GNOME,
+# 9 no confirming click, 10 mouse in use. After 9 nothing is wrong.
+RestartPreventExitStatus=2 5 8 9 10
+SuccessExitStatus=9
+# Next to GNOME Shell itself, so that heavy work in apps does not slow the pointer down.
+Slice=session.slice
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

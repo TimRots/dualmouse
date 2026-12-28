@@ -9,7 +9,7 @@ Give each mouse its own pointer on **GNOME on Wayland**.
 ## Get started
 
 ```sh
-git clone https://github.com/TimRots/lefthand-mouse dualmouse
+git clone https://github.com/TimRots/dualmouse
 cd dualmouse
 ./install.sh
 dualmouse enable

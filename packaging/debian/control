@@ -4,7 +4,7 @@ Priority: optional
 Maintainer: Tim Rots <tim.rots@protonmail.ch>
 Build-Depends: debhelper-compat (= 13), gcc, make, pandoc, pkg-config, libinput-dev (>= 1.19), libsystemd-dev (>= 246)
 Standards-Version: 4.6.2
-Homepage: https://github.com/TimRots/lefthand-mouse
+Homepage: https://github.com/TimRots/dualmouse
 Rules-Requires-Root: no
 
 Package: dualmouse

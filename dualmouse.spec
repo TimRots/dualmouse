@@ -4,7 +4,7 @@ Release:        1%{?dist}
 Summary:        Give a second mouse its own pointer on GNOME on Wayland
 
 License:        MIT
-URL:            https://github.com/TimRots/lefthand-mouse
+URL:            https://github.com/TimRots/dualmouse
 Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}.tar.gz
 
 BuildRequires:  gcc

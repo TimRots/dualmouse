@@ -14,8 +14,7 @@ git push origin "v$version"
 ```
 
 Attach `dualmouse-$version.tar.gz` to the GitHub release. The RPM spec and
-AUR recipe use this archive with the `dualmouse` directory prefix. The
-upstream repository URL still uses the original name.
+AUR recipe use this archive with the `dualmouse` directory prefix.
 
 ## Fedora COPR
 

@@ -1,6 +1,6 @@
 # COPR "Make SRPM" entrypoint: builds a source RPM into $(outdir).
 # COPR invokes:  make -f .copr/Makefile srpm outdir=/path
-NAME    = lefthand-mouse
+NAME    = dualmouse
 VERSION = $(shell sed -n 's/^Version:[[:space:]]*//p' $(NAME).spec)
 outdir ?= $(CURDIR)
 

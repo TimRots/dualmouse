@@ -1,7 +1,7 @@
 [Unit]
 Description=Second pointer for the mouse at /dev/input/%I
-Documentation=man:lefthand-mouse(1)
-# User service. 'lefthand-mouse pointer enable' switches it on; the instance name is
+Documentation=man:dualmouse(1)
+# User service. 'dualmouse enable' switches it on; the instance name is
 # the escaped link under /dev/input that belongs to the mouse.
 PartOf=graphical-session.target
 # After= also keeps this service from delaying the login.
@@ -10,7 +10,7 @@ After=graphical-session.target
 [Service]
 Type=exec
 NotifyAccess=all
-ExecStart=@BINDIR@/lefthand-mouse pointer run %I
+ExecStart=@BINDIR@/dualmouse pointer run %I
 # The program ends when the mouse is unplugged; the next start waits for it.
 Restart=always
 RestartSec=1

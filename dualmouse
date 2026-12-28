@@ -1,24 +1,11 @@
 #!/usr/bin/env bash
-#
-# lefthand-mouse — make one mouse left-handed (swap L/R buttons), per-device,
-# on X11 and Wayland. Manages a udev drop-in + (when needed) systemd units.
-#
-#   lefthand-mouse list
-#   lefthand-mouse enable  [--click|--vidpid V:P|--serial S|--path IDPATH|--name N]
-#                          [--tier T1|T2|T3] [--label NAME] [--pin-port] [--dry-run]
-#   lefthand-mouse disable [<same selectors>|--all]
-#   lefthand-mouse reapply
-#   lefthand-mouse doctor  [--fix] [--click] [--upgrade]
-#   lefthand-mouse status
-#   lefthand-mouse pointer enable [<same selectors>]          second pointer (GNOME)
-#   lefthand-mouse pointer disable [<same selectors>|--all]
-#   lefthand-mouse --version
-#
-# See lefthand-mouse(1).
+# dualmouse — give a mouse its own pointer on GNOME on Wayland.
+# See dualmouse(1) for the CLI and the optional per-device button swap.
 set -euo pipefail
 
 # Keep in sync with the VERSION file at the repo root ('make check-version' enforces it).
 VERSION=0.2.0
+# Keep the rule path, block markers and unit names used by existing installations.
 RULES_FILE="${LHM_RULES:-/etc/udev/rules.d/71-lefthand-mouse.rules}"
 SCHEMA=1
 
@@ -26,24 +13,27 @@ SCHEMA=1
 E_USAGE=2; E_NODEV=3; E_AMBIG=4; E_NOROOT=5; E_VERIFY=6; E_BADDEV=7
 E_DESKTOP=8; E_UNCONFIRMED=9; E_BUSY=10
 
-die() { local c=$1; shift; printf 'lefthand-mouse: %s\n' "$*" >&2; exit "$c"; }
+die() { local c=$1; shift; printf 'dualmouse: %s\n' "$*" >&2; exit "$c"; }
 # note() = diagnostics/progress -> stderr.  say() = the command's actual output
 # -> stdout, so `status | grep ACTIVE` and friends work. A closed terminal must not
 # stop the work halfway, hence '|| true'.
 note() { printf '%s\n' "$*" >&2 || true; }
 say()  { printf '%s\n' "$*" || true; }
 
-# Locate the privileged helper (installed on PATH, or alongside this script in a
-# dev checkout, or via $LHM_HELPER).
-resolve_helper() {
-    if [[ -n "${LHM_HELPER:-}" ]]; then HELPER="$LHM_HELPER"; return; fi
-    if command -v lefthand-mouse-evdev >/dev/null 2>&1; then HELPER=lefthand-mouse-evdev; return; fi
-    local d; d=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-    [[ -x "$d/lefthand-mouse-evdev" ]] && { HELPER="$d/lefthand-mouse-evdev"; return; }
-    die "$E_USAGE" "helper 'lefthand-mouse-evdev' not found (install it or set LHM_HELPER)"
+# Prefer the matching binary beside this script, including in a checkout.
+helper_path() {
+    local name=$1 override=$2 dir
+    if [[ -n "$override" ]]; then command -v "$override"; return; fi
+    dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+    if [[ -x "$dir/$name" ]]; then printf '%s\n' "$dir/$name"; else command -v "$name"; fi
 }
 
-need_root() { [[ ${EUID:-$(id -u)} -eq 0 ]] || die "$E_NOROOT" "must run as root (use: sudo lefthand-mouse …)"; }
+resolve_helper() {
+    HELPER=$(helper_path dualmouse-evdev "${LHM_HELPER:-}") ||
+        die "$E_USAGE" "dualmouse-evdev is missing. Reinstall dualmouse."
+}
+
+need_root() { [[ ${EUID:-$(id -u)} -eq 0 ]] || die "$E_NOROOT" "must run as root (use: sudo dualmouse swap …)"; }
 
 # Read-only commands (list/status) only need to *open* /dev/input/event*, which
 # members of the 'input' group can already do. Don't demand root for those.
@@ -56,7 +46,7 @@ can_read_inputs() {
 need_input_access() {
     [[ ${EUID:-$(id -u)} -eq 0 ]] && return 0
     can_read_inputs && return 0
-    die "$E_NOROOT" "cannot read /dev/input/event* (run as root, or join the 'input' group)"
+    die "$E_NOROOT" "cannot read /dev/input/event* (check device permissions with dualmouse doctor)"
 }
 
 # ---- device facts -------------------------------------------------------------
@@ -126,7 +116,7 @@ resolve_node() {
     case ${#matches[@]} in
         0) die "$E_NODEV" "no mouse matches $kind '$val'";;
         1) printf '%s\n' "${matches[0]}";;
-        *) die "$E_AMBIG" "$kind '$val' matches ${#matches[@]} mice; disambiguate with --path (see 'lefthand-mouse list')";;
+        *) die "$E_AMBIG" "$kind '$val' matches ${#matches[@]} mice; disambiguate with --path (see 'dualmouse list')";;
     esac
 }
 
@@ -351,11 +341,11 @@ block_live_verdict() { # $1=tier $2=node
                && grep -qF "Lefthand $NAME" /proc/bus/input/devices 2>/dev/null; then
                 printf 'ACTIVE|daemon running'
             else
-                printf 'INACTIVE|daemon not running — run: sudo lefthand-mouse reapply'
+                printf 'INACTIVE|daemon not running — run: sudo dualmouse swap reapply'
             fi;;
         *)  case $STATE in
                 swapped) printf 'ACTIVE|swapped';;
-                normal)  printf 'INACTIVE|rule not applied — run: sudo lefthand-mouse reapply';;
+                normal)  printf 'INACTIVE|rule not applied — run: sudo dualmouse swap reapply';;
                 *)       printf 'INACTIVE|%s' "$STATE";;
             esac;;
     esac
@@ -442,7 +432,7 @@ warn_port_bound() {
     case $DEVID in *@*)
         note "note: '$NAME' reports no serial, so this rule is pinned to its USB port"
         note "      ($IDPATH). Move it to a different port and the swap stops until you"
-        note "      re-run enable; 'lefthand-mouse status' will flag it as INACTIVE.";;
+        note "      re-run swap enable; 'dualmouse swap status' will flag it as INACTIVE.";;
     esac
 }
 
@@ -457,7 +447,7 @@ warn_family_serialless() {
     note "      Use --pin-port to bind the rule to this USB port instead."
 }
 
-cmd_enable() {
+swap_enable() {
     resolve_helper
     local sel_kind="click" sel_val="" tier="" dry=0
     LABEL=""; PIN_PATH=0
@@ -519,9 +509,10 @@ cmd_enable() {
     warn_port_bound; warn_family_serialless
 }
 
-cmd_disable() {
+swap_disable() {
     resolve_helper
     if [[ "${1:-}" == "--all" ]]; then
+        [[ $# == 1 ]] || die "$E_USAGE" "swap disable --all takes no other arguments"
         need_root
         local n
         while read -r n; do [[ -z "$n" ]] && continue
@@ -562,10 +553,11 @@ cmd_disable() {
     note "disabled: $NAME back to normal"
 }
 
-cmd_status() {
+swap_status() {
     resolve_helper; need_input_access
     if [[ ! -f "$RULES_FILE" ]]; then
-        [[ -n "$(pointer_units)" ]] || note "no devices configured (run: lefthand-mouse enable)"
+        say "No button swaps configured."
+        return 0
     else
         say "configured (${RULES_FILE}):"
         local id tier node verdict
@@ -577,7 +569,7 @@ cmd_status() {
                 # The #1 cause of "the swap stopped working": a port-bound rule
                 # whose device is now in a different USB port (or unplugged).
                 # 'doctor' can re-point the rule at the new port.
-                printf '  %-48s tier=%-2s  INACTIVE — device not connected (try: lefthand-mouse doctor)\n' \
+                printf '  %-48s tier=%-2s  INACTIVE — device not connected (try: dualmouse swap doctor)\n' \
                     "$(devid_display "$id")" "$tier"
                 continue
             fi
@@ -593,7 +585,6 @@ cmd_status() {
         done < <(all_nodes)
         say ""
     fi
-    pointer_status
     # GNOME global left-handed conflict (best-effort; read as the desktop user).
     local lh="" u="${SUDO_USER:-}"
     if [[ -n "$u" ]]; then lh=$(sudo -u "$u" gsettings get org.gnome.desktop.peripherals.mouse left-handed 2>/dev/null || true)
@@ -608,16 +599,16 @@ cmd_status() {
 # Re-trigger udev for every configured device that is currently present, so a
 # rule that isn't live takes effect now — without replugging. Useful after a
 # resume, a same-port reconnect, or to confirm everything is active.
-cmd_reapply() {
+swap_reapply() {
     resolve_helper; need_root
-    [[ -f "$RULES_FILE" ]] || die "$E_NODEV" "nothing configured (run: lefthand-mouse enable)"
+    [[ -f "$RULES_FILE" ]] || die "$E_NODEV" "nothing configured (run: sudo dualmouse swap enable)"
     local id tier node ev any=0 fail=0
     while read -r id; do
         [[ -z "$id" ]] && continue
         any=1
         node=$(node_for_devid "$id")
         if [[ -z "$node" ]]; then
-            note "skip: $(devid_display "$id") (device not connected — try: lefthand-mouse doctor)"; continue
+            note "skip: $(devid_display "$id") (device not connected — try: dualmouse swap doctor)"; continue
         fi
         get_facts "$node"; tier=$(block_tier "$id"); ev=$(basename "$node")
         trigger_dev "$ev"
@@ -636,7 +627,7 @@ cmd_reapply() {
 # moved to a different port. Re-running pick_matcher on the device at its new
 # location also *upgrades* the matcher when the old twin is gone — a lone
 # 046d:c077 becomes a port-independent VID:MODEL rule.
-cmd_doctor() {
+swap_doctor() {
     resolve_helper
     local fix=0 click=0 upgrade=0
     while [[ $# -gt 0 ]]; do case $1 in
@@ -646,10 +637,9 @@ cmd_doctor() {
         *) die "$E_USAGE" "doctor: unknown arg '$1'";;
     esac; shift; done
     [[ $click == 0 || $fix == 1 ]] || die "$E_USAGE" "doctor: --click only makes sense with --fix"
-    if [[ $fix == 1 ]]; then need_root; else need_input_access; pointer_doctor; fi
+    if [[ $fix == 1 ]]; then need_root; else need_input_access; fi
     if [[ ! -f "$RULES_FILE" ]]; then
-        [[ $fix == 1 || -z "$(pointer_units)" ]] || return 0      # only second pointers are set up
-        die "$E_NODEV" "nothing configured (run: lefthand-mouse enable)"
+        die "$E_NODEV" "nothing configured (run: sudo dualmouse swap enable)"
     fi
 
     local id node n tier lbl cands cand problems=0 repaired=0
@@ -682,7 +672,7 @@ cmd_doctor() {
             # alone, so never guess. With --click the user resolves it by hand.
             if [[ $click == 0 ]]; then
                 say "broken: $(devid_display "$id") — ${#cands[@]} same-model devices could match;"
-                say "        re-run as 'doctor --fix --click' and click the right one, or use 'enable --path'"
+                say "        re-run as 'sudo dualmouse swap doctor --fix --click' and click the right one, or use 'sudo dualmouse swap enable --path'"
                 continue
             fi
             note "click the mouse that should be '$(devid_display "$id")'…"
@@ -707,7 +697,7 @@ cmd_doctor() {
         # The recorded tier may not apply to the device at its new location.
         [[ "$REMAPPABLE" == yes ]] || tier=T3
         if [[ $fix == 0 ]]; then
-            say "broken: $(devid_display "$id") — moved; would re-point at $cand as $DEVID (run: lefthand-mouse doctor --fix)"
+            say "broken: $(devid_display "$id") — moved; would re-point at $cand as $DEVID (run: sudo dualmouse swap doctor --fix)"
             continue
         fi
         # Strip the old (dead) block as well as the new identity's own block.
@@ -724,11 +714,12 @@ cmd_doctor() {
 
 # ---- second pointer (GNOME on Wayland) ----------------------------------------
 #
-# 'pointer enable' gives one mouse a pointer of its own. All of this belongs to the
+# 'dualmouse enable' gives one mouse a pointer of its own. All of this belongs to the
 # desktop user, never to root. A systemd user service, named after the mouse's link
 # under /dev/input, runs 'pointer run', which prepares GNOME and then becomes the
-# program lefthand-mouse-pointer. The enabled service is the saved setting.
+# program dualmouse-pointer. The enabled service is the saved setting.
 
+# Existing login services and GNOME settings refer to these identifiers.
 POINTER_UNIT=lefthand-mouse-pointer
 POINTER_EXT=second-pointer@lefthand-mouse
 # The program's virtual pen has the ids 4c48:0002; GNOME keeps settings per pen.
@@ -740,12 +731,7 @@ POINTER_CONFIRM_SECONDS=20
 
 is_root() { [[ ${EUID:-$(id -u)} -eq 0 ]]; }
 
-pointer_program() { # echoes the path of the program (installed, or in a dev checkout)
-    if [[ -n "${LHM_POINTER_HELPER:-}" ]]; then printf '%s\n' "$LHM_POINTER_HELPER"; return; fi
-    command -v lefthand-mouse-pointer && return
-    local d; d=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-    [[ -x "$d/lefthand-mouse-pointer" ]] && printf '%s\n' "$d/lefthand-mouse-pointer"
-}
+pointer_program() { helper_path dualmouse-pointer "${LHM_POINTER_HELPER:-}"; }
 
 # Refuse early, before anything changes.
 need_pointer_session() {
@@ -756,7 +742,7 @@ need_pointer_session() {
     if [[ ":$desktop:" != *:GNOME:* || "$kind" != wayland ]]; then
         die "$E_DESKTOP" "A second pointer needs GNOME on Wayland. This session is $desktop on $kind. Nothing was changed."
     fi
-    pointer_program >/dev/null || die "$E_USAGE" "The program lefthand-mouse-pointer is not installed. Build it with libinput-devel present ('make'), then 'sudo make install'."
+    pointer_program >/dev/null || die "$E_USAGE" "dualmouse-pointer is missing. Reinstall dualmouse with libinput and libsystemd."
     if [[ ! -w /dev/uinput ]]; then
         die "$E_NOROOT" "Your user may not create virtual input devices (/dev/uinput). Nothing was changed."
     fi
@@ -826,15 +812,15 @@ pointer_state() { # $1=unit
         active)     printf '%s' "${text:-STARTING}";;
         activating) printf 'STARTING';;
         failed)     printf 'FAILED (%s)' "$(pointer_failure "$(unit_prop "$1" ExecMainStatus)")";;
-        *)          printf 'OFF (run: lefthand-mouse pointer enable)';;
+        *)          printf 'OFF (run: dualmouse enable)';;
     esac
 }
 
 pointer_failure() { # $1=exit code -> reason and next step
     case $1 in
-        "$E_NOROOT")  printf 'no access to the mouse or to /dev/uinput; run: lefthand-mouse doctor';;
+        "$E_NOROOT")  printf 'no access to the mouse or to /dev/uinput; run: dualmouse doctor';;
         "$E_DESKTOP") printf 'this session is not GNOME on Wayland';;
-        "$E_BUSY")    printf 'another program holds the mouse; stop that program, then run: lefthand-mouse pointer enable';;
+        "$E_BUSY")    printf 'another program holds the mouse; stop that program, then run: dualmouse enable';;
         *)            printf "see: journalctl --user -u '%s@*'" "$POINTER_UNIT";;
     esac
 }
@@ -874,7 +860,7 @@ extension_problem() {
     if [[ -z "$state" ]]; then
         printf 'Log out and in once. After that the wheel also works in kitty, Chromium and Qt apps.'
     elif [[ "$state" == "OUT OF DATE" ]]; then
-        printf 'The extension was not made for this GNOME version, %s. Look for a newer lefthand-mouse.' "$effect"
+        printf 'The extension was not made for this GNOME version, %s. Look for a newer dualmouse.' "$effect"
     elif [[ "$state" == ERROR ]]; then
         printf 'The extension has an error, %s. See: gnome-extensions info %s' "$effect" "$POINTER_EXT"
     elif [[ "$(gsettings get org.gnome.shell disable-user-extensions 2>/dev/null)" == true ]]; then
@@ -887,11 +873,11 @@ extension_problem() {
 write_stylus() {
     mkdir -p "$(dirname "$POINTER_STYLUS")"
     cat > "$POINTER_STYLUS" <<'STYLUS'
-# Written by 'lefthand-mouse pointer', removed by 'lefthand-mouse pointer disable'.
+# Written by 'dualmouse enable', removed by 'dualmouse disable'.
 # Tells libinput that our virtual pen has a scroll wheel. libinput looks up every pen
 # under the id 0x56a, plus the tool number that the pen reports.
 [0x56a:0x4c4802]
-Name=Lefthand pointer
+Name=Dualmouse pointer
 Group=lefthand
 Type=General
 EraserType=None
@@ -914,7 +900,7 @@ pointer_cleanup() {
 pointer_run() { # $1=link
     local link=${1:-} program node
     valid_link "$link" || die "$E_USAGE" "pointer run: bad link '$link'"
-    program=$(pointer_program) || die "$E_USAGE" "lefthand-mouse-pointer is not installed"
+    program=$(pointer_program) || die "$E_USAGE" "dualmouse-pointer is not installed"
     if [[ ! -e "/dev/input/$link" ]]; then
         systemd-notify --status="WAITING (mouse not plugged in)" 2>/dev/null || true
         # 'udevadm wait' needs systemd 251
@@ -942,7 +928,7 @@ pointer_select() { # $@=selector arguments; sets SEL_KIND SEL_VAL
         --serial) SEL_KIND=serial; SEL_VAL=${2:?}; shift;;
         --path)   SEL_KIND=path;   SEL_VAL=${2:?}; shift;;
         --name)   SEL_KIND=name;   SEL_VAL=${2:?}; shift;;
-        *) die "$E_USAGE" "pointer: unknown arg '$1'";;
+        *) die "$E_USAGE" "unknown arg '$1'";;
     esac; shift; done
 }
 
@@ -957,7 +943,7 @@ pointer_enable() {
         note "Click a button on the mouse that gets its own pointer..."
         # --foreground: Ctrl+C must reach the helper too, because it holds all mice meanwhile.
         node=$(timeout --foreground "$POINTER_CLICK_SECONDS" "$HELPER" detect 2>/dev/null | sed -n 's/^NODE=//p') || true
-        [[ -n "$node" ]] || die "$E_UNCONFIRMED" "No click seen. Nothing was changed."
+        [[ -n "$node" ]] || die "$E_UNCONFIRMED" "No click seen. Run dualmouse doctor to check mouse access. Nothing was changed."
     else
         node=$(resolve_node "$SEL_KIND" "$SEL_VAL")
     fi
@@ -975,7 +961,7 @@ pointer_enable() {
     if [[ "$(unit_prop "$unit" ActiveState)" == active && "$(unit_prop "$unit" StatusText)" != WAITING* ]]; then
         switch_extension enable
         systemctl --user enable --quiet -- "$unit"
-        say "On: $title already has its own pointer. Turn it off: lefthand-mouse pointer disable"
+        say "On: $title already has its own pointer. Turn it off: dualmouse disable"
         problem=$(extension_problem); [[ -z "$problem" ]] || say "$problem"
         return 0
     fi
@@ -999,7 +985,7 @@ pointer_enable() {
     if [[ "$state" == ON ]]; then
         systemctl --user enable --quiet -- "$unit"
         trap - INT TERM
-        say "On: $title has its own pointer. It starts with your session. Turn it off: lefthand-mouse pointer disable"
+        say "On: $title has its own pointer. It starts with your session. Turn it off: dualmouse disable"
         problem=$(extension_problem); [[ -z "$problem" ]] || say "$problem"
         return 0
     fi
@@ -1010,7 +996,7 @@ pointer_enable() {
     pointer_cleanup
     trap - INT TERM
     if [[ "$code" == "$E_UNCONFIRMED" ]]; then
-        die "$E_UNCONFIRMED" "No click seen. The mouse works as before and nothing was saved. No second pointer on screen? Run: lefthand-mouse doctor"
+        die "$E_UNCONFIRMED" "No click seen. The mouse works as before and nothing was saved. No second pointer on screen? Run: dualmouse doctor"
     fi
     [[ "$code" =~ ^[1-9][0-9]*$ ]] || code=1
     die "$code" "It did not start: $(pointer_failure "$code"). The mouse works as before and nothing was saved."
@@ -1031,10 +1017,10 @@ pointer_disable() {
     local units=() u title none="No mouse has its own pointer."
     mapfile -t units < <(pointer_units)
     if [[ "${1:-}" == --all ]]; then
-        shift; [[ $# -eq 0 ]] || die "$E_USAGE" "pointer disable: unknown arg '$1'"
+        shift; [[ $# -eq 0 ]] || die "$E_USAGE" "disable: unknown arg '$1'"
     elif [[ $# -gt 0 ]]; then
         pointer_select "$@"
-        [[ "$SEL_KIND" != click ]] || die "$E_USAGE" "pointer disable: a click cannot choose here; use --path, --serial, --vidpid, --name or --all"
+        [[ "$SEL_KIND" != click ]] || die "$E_USAGE" "disable: a click cannot choose here; use --path, --serial, --vidpid, --name or --all"
         local node match=""
         # By port or serial number: works for a mouse that is not plugged in, too.
         for u in "${units[@]}"; do
@@ -1050,7 +1036,7 @@ pointer_disable() {
         units=(${match:+"$match"}); none="This mouse has no pointer of its own."
     elif [[ ${#units[@]} -gt 1 ]]; then
         for u in "${units[@]}"; do note "  $(unit_title "$u")"; done
-        die "$E_AMBIG" "${#units[@]} mice have their own pointer; name one (see 'lefthand-mouse list') or use --all"
+        die "$E_AMBIG" "${#units[@]} mice have their own pointer; name one (see 'dualmouse list') or use --all"
     fi
     if [[ ${#units[@]} -eq 0 ]]; then
         pointer_cleanup
@@ -1069,91 +1055,134 @@ pointer_disable() {
 pointer_status() {
     local units=() u problem
     mapfile -t units < <(pointer_units)
-    [[ ${#units[@]} -gt 0 ]] || return 0
-    say "with their own pointer:"
+    if [[ ${#units[@]} == 0 ]]; then
+        say "No second pointer configured. Run: dualmouse enable"
+        return 0
+    fi
+    say "Second pointer:"
     for u in "${units[@]}"; do printf '  %-48s %s\n' "$(unit_title "$u")" "$(pointer_state "$u")"; done
     problem=$(extension_problem); [[ -z "$problem" ]] || say "  $problem"
 }
 
-# Checks for the second pointer, in the order in which things depend on each other.
-# Silent on a computer where nobody can or does use one.
+# Run all checks even before the first enable, when no device is configured.
 pointer_doctor() {
-    is_root && return 0
+    is_root && die "$E_USAGE" "Run dualmouse doctor without sudo to check your own session."
     local desktop=${XDG_CURRENT_DESKTOP:-unknown} kind=${XDG_SESSION_TYPE:-unknown}
-    local units=() u link port gnome=0 program=0
-    mapfile -t units < <(pointer_units)
-    [[ ":$desktop:" == *:GNOME:* && "$kind" == wayland ]] && gnome=1
-    pointer_program >/dev/null && program=1
-    [[ ${#units[@]} -gt 0 || $gnome$program == 11 ]] || return 0
+    local units=() u link port state rc=0 nodes
 
-    say "second pointer:"
-    if [[ $gnome == 1 ]]; then say "  ok: GNOME on Wayland"
-    else say "  broken: this session is $desktop on $kind; a second pointer needs GNOME on Wayland"; fi
-    if [[ $program == 1 ]]; then say "  ok: program installed"
-    else say "  broken: the program lefthand-mouse-pointer is not installed"; fi
-    if [[ -w /dev/uinput ]]; then say "  ok: your user may create virtual input devices"
-    else say "  broken: your user may not create virtual input devices (/dev/uinput)"; fi
+    if [[ ":$desktop:" == *:GNOME:* && "$kind" == wayland ]]; then
+        say "ok: GNOME on Wayland"
+    else
+        say "broken: this session is $desktop on $kind. Log in to GNOME on Wayland."
+        rc=1
+    fi
+    if systemctl --user cat "$POINTER_UNIT@.service" >/dev/null 2>&1; then
+        say "ok: systemd user service installed"
+    else
+        say "broken: cannot load the user service. Check the installation and run systemctl --user daemon-reload."
+        rc=1
+    fi
+    if pointer_program >/dev/null; then
+        say "ok: dualmouse-pointer installed"
+    else
+        say "broken: dualmouse-pointer is missing. Reinstall dualmouse with libinput and libsystemd."
+        rc=1
+    fi
+    if ! nodes=$(resolve_helper 2>/dev/null; all_nodes); then
+        say "broken: dualmouse-evdev is missing. Reinstall dualmouse."
+        rc=1
+    elif [[ -z "$nodes" ]]; then
+        say "broken: no readable mouse. Connect a mouse and check access to its /dev/input/event device."
+        rc=1
+    else
+        say "ok: mouse detected (run dualmouse list to check which mice are readable)"
+    fi
+    if [[ ! -e /dev/uinput ]]; then
+        say "broken: /dev/uinput is missing. Check the uinput module with sudo modprobe uinput."
+        rc=1
+    elif [[ ! -w /dev/uinput ]]; then
+        say "broken: your user needs write access to /dev/uinput."
+        rc=1
+    else
+        say "ok: /dev/uinput is writable"
+    fi
+
+    mapfile -t units < <(pointer_units)
     if [[ ${#units[@]} -gt 0 ]]; then
         u=$(extension_problem)
-        if [[ -z "$u" ]]; then say "  ok: extension active"; else say "  note: $u"; fi
+        if [[ -z "$u" ]]; then say "ok: extension active"; else say "note: $u"; fi
         for u in "${units[@]}"; do
-            say "  $(unit_title "$u"): $(pointer_state "$u")"
+            state=$(pointer_state "$u")
+            say "  $(unit_title "$u"): $state"
+            [[ "$state" != FAILED* ]] || rc=1
             link=$(unit_to_link "$u"); port=${link#by-path/}
-            [[ "$(unit_prop "$u" StatusText)" == WAITING* && "$port" != "$link" ]] || continue
+            [[ "$state" == WAITING* && "$port" != "$link" ]] || continue
             say "    Plug it into the same USB port. To use another port, run these two commands:"
-            say "      lefthand-mouse pointer disable --path ${port%-event-mouse}"
-            say "      lefthand-mouse pointer enable"
+            say "      dualmouse disable --path ${port%-event-mouse}"
+            say "      dualmouse enable"
         done
+        say "  log: journalctl --user -u '$POINTER_UNIT@*'"
     fi
-    say "  log: journalctl --user -u '$POINTER_UNIT@*'"
-    say ""
+    return "$rc"
 }
 
-cmd_pointer() {
+cmd_swap() {
     case "${1:-}" in
-        enable)  shift; pointer_enable "$@";;
-        disable) shift; pointer_disable "$@";;
-        run)     shift; pointer_run "$@";;
-        *) die "$E_USAGE" "usage: lefthand-mouse pointer enable|disable [SELECTOR|--all]";;
+        enable)   shift; swap_enable "$@";;
+        disable)  shift; swap_disable "$@";;
+        reapply)  [[ $# == 1 ]] || die "$E_USAGE" "swap reapply takes no arguments"; swap_reapply;;
+        doctor)   shift; swap_doctor "$@";;
+        status)   [[ $# == 1 ]] || die "$E_USAGE" "swap status takes no arguments"; swap_status;;
+        --help|-h|"") cat <<'EOF'
+dualmouse swap — swap the buttons on one mouse (X11 or Wayland)
+
+  sudo dualmouse swap enable [SELECTOR] [--label NAME] [--pin-port] [--tier T1|T2|T3]
+       dualmouse swap enable [SELECTOR] --dry-run
+  sudo dualmouse swap disable [SELECTOR|--all]
+       dualmouse swap status
+       dualmouse swap doctor
+  sudo dualmouse swap doctor --fix [--click] [--upgrade]
+  sudo dualmouse swap reapply
+
+Choose a mouse by clicking it or use a selector from dualmouse list.
+EOF
+            ;;
+        *) die "$E_USAGE" "unknown swap command '$1' (see dualmouse swap --help)";;
     esac
 }
 
 main() {
     case "${1:-}" in
-        list)     shift; cmd_list "$@";;
-        enable)   shift; cmd_enable "$@";;
-        disable)  shift; cmd_disable "$@";;
-        reapply)  shift; cmd_reapply "$@";;
-        doctor)   shift; cmd_doctor "$@";;
-        status)   shift; cmd_status "$@";;
-        pointer)  shift; cmd_pointer "$@";;
-        --version|-V) echo "lefthand-mouse $VERSION";;
-        -h|--help|"") cat >&2 <<EOF
-lefthand-mouse $VERSION — make one mouse left-handed (X11 + Wayland)
+        enable)  shift; pointer_enable "$@";;
+        disable) shift; pointer_disable "$@";;
+        list|status|doctor)
+            [[ $# == 1 ]] || die "$E_USAGE" "$1: unexpected argument '$2' (see dualmouse --help)"
+            case "$1" in
+                list) cmd_list;;
+                status) pointer_status;;
+                doctor) pointer_doctor;;
+            esac;;
+        swap) shift; cmd_swap "$@";;
+        pointer) # Internal entry point for the systemd user service.
+            [[ ${2:-} == run && $# == 3 ]] || die "$E_USAGE" "use dualmouse enable or dualmouse disable"
+            pointer_run "$3";;
+        --version|-V) echo "dualmouse $VERSION";;
+        -h|--help|"") cat <<EOF
+dualmouse $VERSION — give a second mouse its own pointer on GNOME on Wayland
 
-  list                       show pointer devices, state, and a selector
-  enable  [SELECTOR] [opts]  make the selected mouse left-handed (default: --click)
-  disable [SELECTOR|--all]   restore the selected mouse (or all)
-  reapply                    re-activate configured devices that aren't live
-  doctor  [--fix] [--click]  diagnose inactive rules; --fix re-points a moved mouse
-                             (--click to pick between identical twins by hand)
-  status                     show configured devices, whether each is ACTIVE, + live state
-  pointer enable [SELECTOR]  give the selected mouse its own, second pointer (GNOME on
-                             Wayland; without sudo)
-  pointer disable [SELECTOR|--all]
-                             let it move the main pointer again
-  --version
+Run these commands without sudo.
+  dualmouse enable [SELECTOR]         give the selected mouse its own pointer
+  dualmouse disable [SELECTOR|--all]  return to the main pointer
+  dualmouse status                    show your second pointers
+  dualmouse doctor                    check your session, installation and permissions
+  dualmouse list                      list mice and their selectors
 
-SELECTOR: --click | --vidpid V:P | --serial S | --path IDPATH | --name "NAME"
-opts:     --tier T1|T2|T3    --label NAME    --pin-port    --dry-run
-
-'list', 'status' and 'doctor' (without --fix) run without root if you are in the
-'input' group; the commands that change configuration still need root, except
-'pointer', which belongs to your own session.
+Use --click (default for enable), --vidpid V:P, --serial S, --path IDPATH or --name NAME.
+For optional button swapping, see dualmouse swap --help.
 EOF
-            [[ -n "${1:-}" ]] && exit 0 || exit "$E_USAGE";;
-        *) die "$E_USAGE" "unknown command '${1}'";;
+            ;;
+        *) die "$E_USAGE" "unknown command '$1' (see dualmouse --help)";;
     esac
 }
-# Run main only when executed, not when sourced (tests/unit.sh sources this file).
+# The tests also source this script.
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then main "$@"; fi

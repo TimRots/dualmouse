@@ -6,23 +6,32 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Renamed the project and command to `dualmouse`. The existing systemd unit
+  names, udev rules and GNOME extension ID stay the same.
+- `dualmouse enable` gives one mouse its own pointer on GNOME on Wayland.
+  `disable`, `status` and `doctor` now manage the second pointer. Per-device
+  button commands moved to `dualmouse swap`.
+- The build requires libinput and libsystemd. The source installer checks
+  dependencies and device access.
+
 ### Added
-- `doctor --fix --click`: identical serial-less twins cannot be told apart from their
-  properties, so `doctor` refuses to guess between them. `--click` resolves it by
+- `swap doctor --fix --click`: identical serial-less twins cannot be told apart from their
+  properties, so `swap doctor` refuses to guess between them. `--click` resolves it by
   hand — every mouse is grabbed and the one you click becomes the repair target.
   Clicking a device that is not a candidate is an error.
-- `enable --pin-port`: bind the rule to the device's current USB port even when it is
+- `swap enable --pin-port`: bind the rule to the device's current USB port even when it is
   the only one of its model connected.
 
 ### Fixed
-- A repair no longer silently widens a port-bound rule. `doctor --fix` re-derived the
+- A repair no longer silently widens a port-bound rule. `swap doctor --fix` re-derived the
   matcher at the device's new location, so if the twin happened to be unplugged at
   that moment the rule "upgraded" to a bare `VID:MODEL` match — which then claimed the
   twin as well once it came back, making **both** mice left-handed. Port-bound rules
   now stay port-bound; `--upgrade` opts into the wider rule deliberately.
-- `enable` now warns when it generates a `VID:MODEL` rule for a device that reports no
+- `swap enable` now warns when it generates a `VID:MODEL` rule for a device that reports no
   serial, since such a rule will also match an identical twin plugged in later. The
-  same footgun existed on a first `enable`, silently.
+  same footgun existed on a first `swap enable`, silently.
 
 ## [0.2.0] — 2026-08-15
 

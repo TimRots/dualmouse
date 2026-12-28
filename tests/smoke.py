@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Smoke test for lefthand-mouse (run as root; needs /dev/uinput + python3-evdev).
+Smoke test for dualmouse (run as root; needs /dev/uinput + python3-evdev).
 
 Create a synthetic source mouse via uinput, run the T3 grab+swap daemon against it,
 inject a physical BTN_LEFT, and assert the daemon's cloned device emits BTN_RIGHT
 (the actual button swap end-to-end). Matcher/rule-generation logic is covered
 separately and offline by tests/unit.sh.
 
-Usage: sudo HELPER=./lefthand-mouse-evdev python3 tests/smoke.py
+Usage: sudo HELPER=./dualmouse-evdev python3 tests/smoke.py
 """
 import os
 import select
@@ -17,9 +17,9 @@ import time
 
 from evdev import InputDevice, UInput, ecodes as e, list_devices
 
-HELPER = os.environ.get("HELPER", "lefthand-mouse-evdev")
+HELPER = os.environ.get("HELPER", "dualmouse-evdev")
 VENDOR, PRODUCT = 0x1234, 0x5678
-SRC_NAME = "lhm-test-mouse"
+SRC_NAME = "dualmouse-test-mouse"
 
 
 def find_by_name(name):

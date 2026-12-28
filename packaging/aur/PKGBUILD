@@ -1,14 +1,15 @@
 # Maintainer: Tim Rots <tim.rots@protonmail.ch>
-pkgname=lefthand-mouse
+pkgname=dualmouse
 pkgver=0.2.0
 pkgrel=1
-pkgdesc="Make one mouse left-handed (swap buttons), per device, on X11 and Wayland"
+pkgdesc="Give a second mouse its own pointer on GNOME on Wayland"
 arch=('x86_64' 'aarch64')
 url="https://github.com/TimRots/lefthand-mouse"
 license=('MIT')
-depends=('systemd')
-makedepends=('gcc' 'make' 'pandoc')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+depends=('systemd' 'libinput' 'glib2')
+conflicts=('lefthand-mouse')
+makedepends=('gcc' 'make' 'pkgconf' 'pandoc')
+source=("$url/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 build() {

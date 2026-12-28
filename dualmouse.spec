@@ -1,28 +1,27 @@
-Name:           lefthand-mouse
+Name:           dualmouse
 Version:        0.2.0
 Release:        1%{?dist}
-Summary:        Make one mouse left-handed (swap buttons), per device, on X11 and Wayland
+Summary:        Give a second mouse its own pointer on GNOME on Wayland
 
 License:        MIT
 URL:            https://github.com/TimRots/lefthand-mouse
-Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}.tar.gz
 
 BuildRequires:  gcc
 BuildRequires:  make
 BuildRequires:  pandoc
 BuildRequires:  systemd-rpm-macros
-# Runtime: the udev "keyboard" builtin (tier T1) and systemctl.
+BuildRequires:  pkgconfig(libinput) >= 1.19
+BuildRequires:  pkgconfig(libsystemd) >= 246
+Requires:       glib2
 Requires:       systemd-udev
 Requires:       systemd
+Conflicts:      lefthand-mouse
 
 %description
-lefthand-mouse swaps the left/right buttons of a single chosen pointing
-device by remapping them in the Linux input core, below the display server.
-The effect is identical on X11 and every Wayland compositor, applies at the
-login screen, and survives replug and reboot, while leaving all other
-pointers untouched. It picks the lightest working mechanism automatically
-(a udev keyboard-builtin keymap swap, a systemd one-shot, or a uinput
-grab+swap daemon) and verifies the result.
+Use two mice with independent pointers on GNOME on Wayland. Scroll in one
+window while selecting text in another. The optional button swap works
+per device on both X11 and Wayland.
 
 %prep
 %autosetup
@@ -33,35 +32,43 @@ grab+swap daemon) and verifies the result.
 make man
 
 %install
-%make_install PREFIX=%{_prefix} UNITDIR=%{_unitdir} MANDIR=%{_mandir}/man1 DOCDIR=%{_docdir}/%{name}
+%make_install PREFIX=%{_prefix} UNITDIR=%{_unitdir} USERUNITDIR=%{_userunitdir} MANDIR=%{_mandir}/man1 DOCDIR=%{_docdir}/%{name}
 
 %check
-%{buildroot}%{_bindir}/lefthand-mouse-evdev --version
-%{buildroot}%{_bindir}/lefthand-mouse --version
+%{buildroot}%{_bindir}/dualmouse-evdev --version
+%{buildroot}%{_bindir}/dualmouse-pointer --version
+%{buildroot}%{_bindir}/dualmouse --version
 
 %files
 %license LICENSE
 %doc CHANGELOG.md
-%{_bindir}/lefthand-mouse
-%{_bindir}/lefthand-mouse-evdev
+%{_bindir}/dualmouse
+%{_bindir}/dualmouse-evdev
+%{_bindir}/dualmouse-pointer
+%{_userunitdir}/lefthand-mouse-pointer@.service
+%{_datadir}/gnome-shell/extensions/second-pointer@lefthand-mouse
 %{_unitdir}/lefthand-mouse@.service
 %{_unitdir}/lefthand-mouse-oneshot@.service
-%{_mandir}/man1/lefthand-mouse.1*
-%{_mandir}/man1/lefthand-mouse-evdev.1*
+%{_mandir}/man1/dualmouse.1*
+%{_mandir}/man1/dualmouse-evdev.1*
 %{_docdir}/%{name}/README.md
+%{_docdir}/%{name}/docs
 %{_docdir}/%{name}/71-lefthand-mouse.rules.example
 
 %post
+%systemd_user_post lefthand-mouse-pointer@.service
 %systemd_post lefthand-mouse@.service lefthand-mouse-oneshot@.service
 
 %preun
+%systemd_user_preun lefthand-mouse-pointer@.service
 %systemd_preun lefthand-mouse@.service lefthand-mouse-oneshot@.service
 # On full removal, restore every configured mouse and drop the runtime drop-in.
-if [ $1 -eq 0 ]; then
-    %{_bindir}/lefthand-mouse disable --all >/dev/null 2>&1 || :
+if [ $1 -eq 0 ] && [ -f /etc/udev/rules.d/71-lefthand-mouse.rules ]; then
+    %{_bindir}/dualmouse swap disable --all >/dev/null 2>&1 || :
 fi
 
 %postun
+%systemd_user_postun lefthand-mouse-pointer@.service
 %systemd_postun lefthand-mouse@.service lefthand-mouse-oneshot@.service
 
 %changelog

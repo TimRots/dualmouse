@@ -1,11 +1,11 @@
 /*
- * lefthand-mouse-pointer — give one mouse a pointer of its own.
+ * dualmouse-pointer — give one mouse a pointer of its own.
  *
  * GNOME has one pointer for all mice, but it shows a separate pointer for every
  * drawing-tablet pen. So this program takes over one mouse (EVIOCGRAB) and passes
  * its movements, buttons and wheel on as a virtual pen (uinput).
  *
- * It runs as the desktop user, never as root. 'lefthand-mouse pointer run' starts
+ * It runs as the desktop user, never as root. 'dualmouse pointer run' starts
  * it with the user's mouse settings and prepares GNOME's two pen settings.
  *
  * With --gnome it also
@@ -40,13 +40,13 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Fallback only; the Makefile passes -DLHM_VERSION from the VERSION file.
+/* Fallback only; the Makefile passes -DDUALMOUSE_VERSION from the VERSION file.
  * 'make check-version' keeps this literal in sync. */
-#ifndef LHM_VERSION
-#define LHM_VERSION "0.2.0"
+#ifndef DUALMOUSE_VERSION
+#define DUALMOUSE_VERSION "0.2.0"
 #endif
 
-/* Exit codes, shared with the lefthand-mouse script. */
+/* Exit codes, shared with the dualmouse script. */
 enum { E_OK = 0, E_FAIL = 1, E_USAGE = 2, E_ACCESS = 5, E_DESKTOP = 8, E_UNCONFIRMED = 9, E_BUSY = 10 };
 
 /* The ids are ours: "LH". GNOME stores the pen's settings under VENDOR:PEN_PRODUCT,
@@ -115,7 +115,7 @@ static int64_t now_us(void) {
     return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
 
-/* One line for the log, and the same line for 'systemctl status' / 'lefthand-mouse status'. */
+/* One line for the log, and the same line for 'systemctl status' / 'dualmouse status'. */
 static void status(const char *text) {
     fprintf(stderr, "%s\n", text);
     sd_notifyf(0, "STATUS=%s", text);
@@ -227,10 +227,10 @@ static bool create_devices(const char *mouse_name) {
     static const int alive_rels[] = { REL_X, REL_Y, -1 };
     char name[UINPUT_MAX_NAME_SIZE];
 
-    /* Names start with "Lefthand ", so that 'lefthand-mouse list' does not offer them. */
-    snprintf(name, sizeof name, "Lefthand pointer (%.55s)", mouse_name);
+    /* Names start with "Dualmouse ", so that 'dualmouse list' does not offer them. */
+    snprintf(name, sizeof name, "Dualmouse pointer (%.55s)", mouse_name);
     st.pen = create_device(name, PEN_PRODUCT, pen_keys, pen_rels, pen_axes);
-    if (st.pen >= 0) st.alive = create_device("Lefthand pointer (keeps the main arrow)", ALIVE_PRODUCT, alive_keys, alive_rels, NULL);
+    if (st.pen >= 0) st.alive = create_device("Dualmouse pointer (keeps the main arrow)", ALIVE_PRODUCT, alive_keys, alive_rels, NULL);
     if (st.pen < 0 || st.alive < 0 || !device_node(st.pen, st.pen_node, sizeof st.pen_node)) {
         int e = errno;
         fprintf(stderr, "cannot create a virtual device through /dev/uinput: %s\n", strerror(e));
@@ -689,14 +689,14 @@ static int run(void) {
 
 static int usage(const char *self) {
     fprintf(stderr,
-        "lefthand-mouse-pointer %s\n"
+        "dualmouse-pointer %s\n"
         "usage: %s [options] /dev/input/eventN\n"
         "  --gnome                 work inside a GNOME session on Wayland\n"
         "  --confirm SECONDS       stop with exit code 9 unless the mouse is clicked in time\n"
         "  --speed -1..1           pointer speed\n"
         "  --accel default|flat|adaptive\n"
         "  --natural-scroll   --left-handed   --middle-emulation\n"
-        "'lefthand-mouse pointer enable' does all of this for you.\n", LHM_VERSION, self);
+        "'dualmouse enable' does all of this for you.\n", DUALMOUSE_VERSION, self);
     return E_USAGE;
 }
 
@@ -722,7 +722,7 @@ int main(int argc, char **argv) {
         case NATURAL:    opt.natural_scroll = true; break;
         case LEFTY:      opt.left_handed = true; break;
         case MIDDLE_EMU: opt.middle_emulation = true; break;
-        case SHOW_VERSION: case 'V': printf("lefthand-mouse-pointer %s\n", LHM_VERSION); return E_OK;
+        case SHOW_VERSION: case 'V': printf("dualmouse-pointer %s\n", DUALMOUSE_VERSION); return E_OK;
         default:         return usage(argv[0]);
         }
         if (*end) return usage(argv[0]);

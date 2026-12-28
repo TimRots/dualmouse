@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Test of lefthand-mouse-pointer without a desktop: a fake mouse goes in, the events of
+Test of dualmouse-pointer without a desktop: a fake mouse goes in, the events of
 the virtual pen come out. Needs python3-evdev, a running udev, and read and write
 access to /dev/uinput and /dev/input (root, or the 'input' group).
 
@@ -9,7 +9,7 @@ virtual devices are visible to GNOME, and GNOME 51 can crash on pens that come a
 this quickly. The test refuses when it sees GNOME. On other desktops nothing moves or
 clicks, because it takes the devices for itself (EVIOCGRAB) as soon as they exist.
 
-Usage: HELPER=./lefthand-mouse-pointer python3 tests/pointer.py
+Usage: HELPER=./dualmouse-pointer python3 tests/pointer.py
 What GNOME does with the pen is tested by tests/pointer-gnome.py.
 """
 import errno
@@ -23,10 +23,10 @@ import time
 
 from evdev import InputDevice, UInput, ecodes as e, list_devices
 
-HELPER = os.environ.get("HELPER", "lefthand-mouse-pointer")
-MOUSE = "lhm-test-mouse"
-PEN = "Lefthand pointer (%s)" % MOUSE
-ALIVE = "Lefthand pointer (keeps the main arrow)"
+HELPER = os.environ.get("HELPER", "dualmouse-pointer")
+MOUSE = "dualmouse-test-mouse"
+PEN = "Dualmouse pointer (%s)" % MOUSE
+ALIVE = "Dualmouse pointer (keeps the main arrow)"
 UNITS_PER_PX = 945 / (96 / 25.4 * 2.5)
 HARMLESS = e.BTN_TASK               # a button that desktops ignore
 

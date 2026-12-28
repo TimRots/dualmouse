@@ -1,19 +1,43 @@
 #!/usr/bin/env bash
-# Thin installer: build + install + reload. For per-device setup afterwards, run
-#   sudo lefthand-mouse enable --click
+# Build as the desktop user. Only copying files and reloading system units need root.
 set -euo pipefail
-[[ ${EUID:-$(id -u)} -eq 0 ]] || exec sudo -E "$0" "$@"
 cd "$(dirname "$(readlink -f "$0")")"
-
 PREFIX="${PREFIX:-/usr/local}"
+admin=()
+if (( EUID != 0 )); then admin=(sudo); fi
+
+missing=()
+for tool in "${CC:-cc}" make pkg-config systemctl udevadm gsettings systemd-escape; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+done
+if (( ${#missing[@]} )); then
+    echo "Missing commands: ${missing[*]}. See docs/setup.md." >&2
+    exit 1
+fi
+if ! make -s check-deps; then
+    if command -v dnf >/dev/null; then
+        echo "Install the development files with: sudo dnf install libinput-devel systemd-devel" >&2
+    elif command -v apt-get >/dev/null; then
+        echo "Install the development files with: sudo apt install libinput-dev libsystemd-dev" >&2
+    else
+        echo "See docs/setup.md for build dependencies." >&2
+    fi
+    exit 1
+fi
+
 make
-command -v pandoc >/dev/null 2>&1 && make man || echo "(pandoc absent; skipping man page)"
-make install PREFIX="$PREFIX"
-systemctl daemon-reload 2>/dev/null || true
+if command -v pandoc >/dev/null; then make man; fi
+"${admin[@]}" make install PREFIX="$PREFIX"
+"${admin[@]}" systemctl daemon-reload
+echo "Installed dualmouse in $PREFIX/bin."
 
-cat <<EOF
-
-Installed (PREFIX=$PREFIX). Next:
-  sudo lefthand-mouse list            # see your mice
-  sudo lefthand-mouse enable --click  # pick the one to make left-handed
-EOF
+if (( EUID == 0 )); then
+    echo "Run dualmouse doctor and dualmouse enable from your desktop session without sudo."
+else
+    systemctl --user daemon-reload || echo "Could not reload the user service. Log out and back in."
+    if "$PREFIX/bin/dualmouse" doctor; then
+        echo "Run dualmouse enable and click your second mouse."
+    else
+        echo "Check docs/setup.md, then run dualmouse doctor again before dualmouse enable."
+    fi
+fi

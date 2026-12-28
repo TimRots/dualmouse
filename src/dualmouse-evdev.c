@@ -1,5 +1,5 @@
 /*
- * lefthand-mouse-evdev — privileged evdev helper for the lefthand-mouse tool.
+ * dualmouse-evdev — privileged evdev helper for the dualmouse tool.
  *
  * Subcommands (all paths are /dev/input/event* nodes):
  *   scan                 list pointer devices + detected L/R button scancodes
@@ -33,10 +33,10 @@
 #include <linux/input.h>
 #include <linux/uinput.h>
 
-/* Fallback only; the Makefile passes -DLHM_VERSION from the VERSION file.
+/* Fallback only; the Makefile passes -DDUALMOUSE_VERSION from the VERSION file.
  * 'make check-version' keeps this literal in sync. */
-#ifndef LHM_VERSION
-#define LHM_VERSION "0.2.0"
+#ifndef DUALMOUSE_VERSION
+#define DUALMOUSE_VERSION "0.2.0"
 #endif
 
 #define BITS_PER_LONG (sizeof(long) * 8)
@@ -132,7 +132,7 @@ static int is_mouse(int fd) {
 static int is_our_clone(int fd) {
     char name[256] = "";
     ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
-    return strncmp(name, "Lefthand ", 9) == 0;
+    return strncmp(name, "Dualmouse ", 10) == 0 || strncmp(name, "Lefthand ", 9) == 0;
 }
 
 static int cmd_scan(void) {
@@ -191,8 +191,8 @@ static int cmd_detect(void) {
             close(fd);
         }
     }
-    if (n == 0) { fprintf(stderr, "No mice found (need root?)\n"); return 1; }
-    fprintf(stderr, "Click a button on the mouse to use as the left-hand mouse...\n");
+    if (n == 0) { fprintf(stderr, "No readable mice found.\n"); return 1; }
+    fprintf(stderr, "Click a button on the mouse to select it...\n");
 
     int winner = -1;
     while (winner < 0 && !stop) {
@@ -256,7 +256,7 @@ static int cmd_daemon(const char *dev) {
         fprintf(stderr, "EVIOCGRAB %s: %s\n", dev, strerror(errno));
         ioctl(ui, UI_DEV_DESTROY); close(ui); close(src); return 1;
     }
-    fprintf(stderr, "lefthand-mouse: daemon swapping L/R on \"%s\" (%s)\n", name, dev);
+    fprintf(stderr, "dualmouse: daemon swapping L/R on \"%s\" (%s)\n", name, dev);
 
     struct input_event evs[64];
     int rc = 0;
@@ -301,7 +301,7 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &sa, NULL);
 
     if (argc >= 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-V"))) {
-        printf("lefthand-mouse-evdev %s\n", LHM_VERSION);
+        printf("dualmouse-evdev %s\n", DUALMOUSE_VERSION);
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "scan"))   return cmd_scan();
@@ -312,8 +312,8 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "daemon")) return cmd_daemon(argv[2]);
 
     fprintf(stderr,
-        "lefthand-mouse-evdev %s\n"
+        "dualmouse-evdev %s\n"
         "usage: %s {scan | detect | check DEV | swap DEV | reset DEV | daemon DEV | --version}\n",
-        LHM_VERSION, argv[0]);
+        DUALMOUSE_VERSION, argv[0]);
     return 2;
 }

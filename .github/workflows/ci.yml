@@ -9,17 +9,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y gcc make pandoc
+      - run: sudo apt-get update && sudo apt-get install -y gcc make pandoc pkg-config libinput-dev libsystemd-dev
       - run: make
       - run: make man
-      - run: ./lefthand-mouse-evdev --version
+      - run: ./dualmouse-evdev --version
+      - run: ./dualmouse-pointer --version
+      - run: bash tests/install.sh
 
   shellcheck:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - run: shellcheck -S warning lefthand-mouse install.sh uninstall.sh tests/unit.sh
+      - run: shellcheck -S warning dualmouse install.sh uninstall.sh tests/unit.sh tests/install.sh
 
   unit:
     runs-on: ubuntu-latest
@@ -34,11 +36,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y gcc make python3-evdev
+      - run: sudo apt-get update && sudo apt-get install -y gcc make pkg-config libinput-dev libsystemd-dev python3-evdev python3-gi
       - run: make
       - run: sudo modprobe uinput || true
+      - name: second pointer with a virtual mouse
+        run: sudo HELPER=./dualmouse-pointer python3 tests/pointer.py
       - name: uinput swap round-trip
-        run: sudo HELPER=./lefthand-mouse-evdev python3 tests/smoke.py
+        run: sudo HELPER=./dualmouse-evdev python3 tests/smoke.py
 
   rpm:
     runs-on: ubuntu-latest
@@ -48,24 +52,24 @@ jobs:
       # (otherwise actions/checkout API-downloads and 'git archive' below fails).
       # glibc-langpack-en: rpmlint spell-checks %description under en_US, and without
       # the langpack the locale fails to load and it reports a specfile-warning.
-      - run: dnf install -y git rpm-build rpmlint gcc make pandoc systemd-rpm-macros glibc-langpack-en
+      - run: dnf install -y git rpm-build rpmlint gcc make pandoc pkgconf-pkg-config libinput-devel systemd-devel systemd-rpm-macros glibc-langpack-en
       - uses: actions/checkout@v5
       - name: build SRPM+RPM and lint
         run: |
           git config --global --add safe.directory "$PWD"
-          ver=$(sed -n 's/^Version:[[:space:]]*//p' lefthand-mouse.spec)
-          git archive --format=tar.gz --prefix="lefthand-mouse-$ver/" -o "lefthand-mouse-$ver.tar.gz" HEAD
-          rpmbuild -bb lefthand-mouse.spec \
+          ver=$(sed -n 's/^Version:[[:space:]]*//p' dualmouse.spec)
+          git archive --format=tar.gz --prefix="dualmouse-$ver/" -o "dualmouse-$ver.tar.gz" HEAD
+          rpmbuild -bb dualmouse.spec \
             --define "_sourcedir $PWD" --define "_topdir $PWD/rpmbuild"
-          rpmlint -r lefthand-mouse.rpmlintrc lefthand-mouse.spec rpmbuild/RPMS/*/*.rpm
+          rpmlint -r dualmouse.rpmlintrc dualmouse.spec rpmbuild/RPMS/*/*.rpm
 
   deb:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y build-essential debhelper pandoc
+      - run: sudo apt-get update && sudo apt-get install -y build-essential debhelper pandoc pkg-config libinput-dev libsystemd-dev
       - name: build .deb
         run: |
           cp -r packaging/debian debian
           dpkg-buildpackage -us -uc -b
-          ls -l ../lefthand-mouse_*.deb
+          ls -l ../dualmouse_*.deb

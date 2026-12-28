@@ -1,5 +1,5 @@
-# rpmlint configuration for lefthand-mouse (rpmlint 2.x).
-# Pass with: rpmlint -r lefthand-mouse.rpmlintrc … (COPR picks it up next to the spec).
+# rpmlint configuration for dualmouse (rpmlint 2.x).
+# Pass with: rpmlint -r dualmouse.rpmlintrc … (COPR picks it up next to the spec).
 from rpmlint.filter import addFilter
 
 # Domain terms not in the spell-check dictionary. "builtin" is udev's own name for

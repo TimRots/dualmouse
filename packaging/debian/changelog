@@ -1,3 +1,9 @@
+dualmouse (0.2.0) UNRELEASED; urgency=medium
+
+  * Rename the package and include the second pointer and GNOME extension.
+
+ -- Tim Rots <tim.rots@protonmail.ch>  Mon, 28 Dec 2026 00:00:00 +0000
+
 lefthand-mouse (0.2.0) unstable; urgency=medium
 
   * Add "doctor" command: diagnose configured-but-inactive rules and, with --fix,

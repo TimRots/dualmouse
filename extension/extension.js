@@ -1,10 +1,10 @@
-// Second pointer: the GNOME part of lefthand-mouse.
+// Second pointer: the GNOME part of dualmouse.
 //
 // The second pointer is a virtual pen. Many apps ignore the wheel of a pen, and kitty ignores pens altogether.
 // For those apps the main pointer does the work: it goes to the second pointer, turns the wheel or clicks there,
 // and goes back at once.
 //
-// lefthand-mouse-pointer asks for this over the session bus. "false" means: not done, use the pen itself.
+// dualmouse-pointer asks for this over the session bus. "false" means: not done, use the pen itself.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -27,7 +27,7 @@ const IFACE = `<node><interface name="${NAME}">
   </method>
 </interface></node>`;
 
-const PEN_VENDOR = 0x4c48;              // only pens of lefthand-mouse, never a real one
+const PEN_VENDOR = 0x4c48;              // only pens of dualmouse, never a real one
 const BUTTONS = Clutter.ModifierType.BUTTON1_MASK | Clutter.ModifierType.BUTTON2_MASK | Clutter.ModifierType.BUTTON3_MASK;
 
 // Who turns the wheel: the pen, or the main pointer. That one comes back at once (QUICK) or after STAY_MS (STAY),
@@ -77,7 +77,7 @@ export default class SecondPointerExtension extends Extension {
         this._bus = this._object = this._mouse = this._apps = null;
     }
 
-    // ---- calls from lefthand-mouse-pointer ----
+    // ---- calls from dualmouse-pointer ----
 
     Scroll(node, steps) {
         const pen = this._penAt(node);

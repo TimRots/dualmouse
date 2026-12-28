@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2034  # injected facts are consumed by the sourced lefthand-mouse functions
+# shellcheck disable=SC2034  # injected facts are consumed by the sourced dualmouse functions
 # Offline unit tests for matcher selection + rule generation.
 # No hardware, no root, no udev — pure logic. Run: bash tests/unit.sh
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
-source "$HERE/../lefthand-mouse"        # sourcing does not run main (guarded)
+source "$HERE/../dualmouse"        # sourcing does not run main (guarded)
 set +e   # the sourced CLI turns on errexit; the driver handles expected failures itself
 
 fails=0
@@ -13,6 +13,47 @@ check() { # desc  expected  actual
     if [[ "$2" == "$3" ]]; then printf 'ok   %s\n' "$1"
     else printf 'FAIL %s\n       expected: %s\n       actual:   %s\n' "$1" "$2" "$3"; fails=$((fails+1)); fi
 }
+
+# Default commands must never change button mappings, even under sudo.
+route() {
+    ( pointer_enable() { echo "pointer enable $*"; }
+      pointer_disable() { echo "pointer disable $*"; }
+      pointer_status() { echo "pointer status"; }
+      pointer_doctor() { echo "pointer doctor"; }
+      swap_enable() { echo "swap enable $*"; }
+      swap_disable() { echo "swap disable $*"; }
+      swap_status() { echo "swap status"; }
+      swap_doctor() { echo "swap doctor $*"; }
+      swap_reapply() { echo "swap reapply"; }
+      main "$@" )
+}
+check "enable selects a pointer" "pointer enable --serial S" "$(route enable --serial S)"
+check "disable restores pointers" "pointer disable --all" "$(route disable --all)"
+check "status reports pointers" "pointer status" "$(route status)"
+check "doctor checks pointers" "pointer doctor" "$(route doctor)"
+check "swap enable" "swap enable --click" "$(route swap enable --click)"
+check "swap disable" "swap disable --all" "$(route swap disable --all)"
+check "swap status" "swap status" "$(route swap status)"
+check "swap doctor" "swap doctor --fix" "$(route swap doctor --fix)"
+check "swap reapply" "swap reapply" "$(route swap reapply)"
+route doctor --fix >/dev/null 2>&1; rc=$?
+check "reject swap options outside swap" 2 "$rc"
+check "status before first setup" "No second pointer configured. Run: dualmouse enable" \
+    "$(pointer_units() { :; }; main status)"
+
+# Doctor should work before installation, without input access or a rules file.
+diagnose() {
+    ( is_root() { false; }
+      XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=x11
+      systemctl() { return 1; }
+      pointer_program() { return 1; }
+      resolve_helper() { die 2 "missing"; }
+      pointer_units() { :; }
+      main doctor )
+}
+report=$(diagnose); rc=$?
+check "doctor signals a failed check" 1 "$rc"
+check "doctor reports all failures at once" 4 "$(grep -Ec 'broken: .*(GNOME|user service|dualmouse-pointer|dualmouse-evdev)' <<<"$report")"
 
 # Run pick_matcher with injected facts (vidpid_count stubbed) -> "DEVID|MATCH",
 # or the exit code if it dies.
@@ -284,8 +325,8 @@ state_of() { # ActiveState StatusText ExecMainStatus
 }
 check "state: what the program says"           "PAUSED (another session is on screen)" "$(state_of active 'PAUSED (another session is on screen)' 0)"
 check "state: silent start"                    "STARTING" "$(state_of active '' 0)"
-check "state: failure names the next step"     "FAILED (no access to the mouse or to /dev/uinput; run: lefthand-mouse doctor)" "$(state_of failed '' 5)"
-check "state: stopped"                         "OFF (run: lefthand-mouse pointer enable)" "$(state_of inactive '' 0)"
+check "state: failure names the next step"     "FAILED (no access to the mouse or to /dev/uinput; run: dualmouse doctor)" "$(state_of failed '' 5)"
+check "state: stopped"                         "OFF (run: dualmouse enable)" "$(state_of inactive '' 0)"
 
 # --- second pointer: GNOME's list of extensions -----------------------------------
 X="'second-pointer@lefthand-mouse'"
@@ -305,11 +346,11 @@ refuse() { # root(true|false)  desktop  session type  program present(true|false
       systemctl() { echo "CHANGED: systemctl $*"; }
       gsettings() { echo "CHANGED: gsettings $*"; }
       ROOT=$1 XDG_CURRENT_DESKTOP=$2 XDG_SESSION_TYPE=$3 PROGRAM=$4
-      pointer_enable --path "$PORT_51" 2>&1 ); echo "exit $?"
+      main enable --path "$PORT_51" 2>&1 ); echo "exit $?"
 }
-check "refuse: with sudo"        "lefthand-mouse: Run this without sudo. The second pointer belongs to your own session.
+check "refuse: with sudo"        "dualmouse: Run this without sudo. The second pointer belongs to your own session.
 exit 2"                                                                "$(refuse true GNOME wayland true)"
-check "refuse: other desktop"    "lefthand-mouse: A second pointer needs GNOME on Wayland. This session is KDE on wayland. Nothing was changed.
+check "refuse: other desktop"    "dualmouse: A second pointer needs GNOME on Wayland. This session is KDE on wayland. Nothing was changed.
 exit 8"                                                                "$(refuse false KDE wayland true)"
 check "refuse: GNOME on X11"     "exit 8"                              "$(refuse false ubuntu:GNOME x11 true | tail -1)"
 check "refuse: not installed"    "exit 2"                              "$(refuse false ubuntu:GNOME wayland false | tail -1)"
@@ -322,10 +363,10 @@ refuse_t3() {
       covered_by() { echo serial:DEAD42; }          # tier=T3 in $TMPRULES
       systemctl() { echo "CHANGED: systemctl $*"; }
       RULES_FILE="$TMPRULES"
-      pointer_enable --path "$PORT_51" 2>&1 ); echo "exit $?"
+      main enable --path "$PORT_51" 2>&1 ); echo "exit $?"
 }
 check "refuse: mouse on the swap service (T3)" "Found: Test Mouse (USB port 5.1)
-lefthand-mouse: This mouse runs through the swap service (tier T3) and cannot have its own pointer yet. Nothing was changed.
+dualmouse: This mouse runs through the swap service (tier T3) and cannot have its own pointer yet. Nothing was changed.
 exit 10"                                                               "$(refuse_t3)"
 
 # --- second pointer: turning off always works ----------------------------------------
@@ -339,7 +380,7 @@ turn_off() { # $1=what readlink says about both links  $@=arguments
       pointer_units() { link_to_unit by-id/usb-Test_Mouse_DEAD42-event-mouse; link_to_unit "by-path/$PORT_51-event-mouse"; }
       pointer_cleanup() { echo cleanup; }
       systemctl() { :; }
-      pointer_disable "$@" 2>&1 ); echo "exit $?"
+      main disable "$@" 2>&1 ); echo "exit $?"
 }
 if command -v systemd-escape >/dev/null; then
     off_serial="Off: by-id/usb-Test_Mouse_DEAD42-event-mouse moves the main pointer again."

@@ -29,7 +29,7 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(HERE, "..", "lefthand-mouse")
+SCRIPT = os.path.join(HERE, "..", "dualmouse")
 BUTTONS = ("left", "middle", "right")
 # Known limits under X11: Qt can miss a wheel step on a busy computer. kitty ignores the first step after a
 # pointer has come in, so the wheel works there only while the main pointer is in the same window.
@@ -301,7 +301,7 @@ def test_window(app, main, second, log):
 
 
 def script(code):
-    """Runs one of the shell functions of the lefthand-mouse script."""
+    """Runs one of the shell functions of the dualmouse script."""
     return subprocess.run(["bash", "-c", 'source "$1"; set +e; ' + code, "test", SCRIPT], stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
@@ -311,7 +311,7 @@ def run(apps):
     problem = script("extension_problem")
     if problem:
         sys.exit("FAIL " + problem)
-    main, second = Mouse("lhm-test main mouse"), Mouse("lhm-test second mouse")
+    main, second = Mouse("dualmouse-test main mouse"), Mouse("dualmouse-test second mouse")
     time.sleep(1)
     program = subprocess.Popen([script("pointer_program"), "--gnome", "--accel", "flat", second.node], stderr=subprocess.PIPE, text=True)
     failed = 0
@@ -319,7 +319,7 @@ def run(apps):
         if "ON" not in (line.strip() for line in iter(program.stderr.readline, "") if line.strip() == "ON" or program.poll() is not None):
             sys.exit("FAIL the second pointer did not start")
         for app in apps:
-            with tempfile.TemporaryDirectory(prefix="lhm-test-", ignore_cleanup_errors=True) as tmp:
+            with tempfile.TemporaryDirectory(prefix="dualmouse-test-", ignore_cleanup_errors=True) as tmp:
                 path = os.path.join(tmp, "events")
                 log = Log(path)
                 command, env = app_command(app, path, serve_page(path), os.path.join(tmp, "profile"))

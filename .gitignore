@@ -1,8 +1,11 @@
 # build artifacts
+/dualmouse-evdev
+/dualmouse-pointer
 /lefthand-mouse-evdev
 /lefthand-mouse-pointer
 *.o
 # generated man page (rebuilt from .md via pandoc at build time)
+/man/dualmouse.1
 /man/lefthand-mouse.1
 # local tooling config
 /.mcp.json

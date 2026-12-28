@@ -1,8 +1,8 @@
 # Example of /etc/udev/rules.d/71-lefthand-mouse.rules
 #
-# This file is MANAGED BY the `lefthand-mouse` CLI (enable/disable) — shown here
+# This file is MANAGED BY `dualmouse swap` — shown here
 # for reference only. One delimited block per configured device. Do not edit by
-# hand; use `lefthand-mouse enable/disable`.
+# hand; use `dualmouse swap enable/disable`.
 #
 # schema=1
 #

@@ -1,7 +1,10 @@
 # dualmouse
 
-Give each mouse its own pointer on **GNOME on Wayland**. Scroll through a guide
-in one window while selecting text in another.
+Give each mouse its own pointer on **GNOME on Wayland**.
+
+![Animation of two pointers working in separate windows](docs/dualmouse.gif)
+
+*Illustration of one mouse scrolling a guide while the other selects text.*
 
 ## Get started
 

@@ -16,6 +16,7 @@ done
 "$bin/dualmouse" swap --help | grep -q 'dualmouse swap enable'
 test -f "$stage/usr/share/man/man1/dualmouse.1"
 test -f "$stage/usr/share/doc/dualmouse/docs/swap.md"
+cmp docs/dualmouse.gif "$stage/usr/share/doc/dualmouse/docs/dualmouse.gif"
 
 # The old names are part of saved udev rules and desktop settings.
 units="$stage/usr/lib/systemd"

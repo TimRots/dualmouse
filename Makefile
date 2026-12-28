@@ -54,7 +54,7 @@ install: all
 	install -d $(DESTDIR)$(EXTDIR) $(DESTDIR)$(DOCDIR)/docs
 	install -m644 extension/metadata.json extension/extension.js $(DESTDIR)$(EXTDIR)/
 	install -m644 README.md udev/71-lefthand-mouse.rules.example $(DESTDIR)$(DOCDIR)/
-	install -m644 docs/*.md $(DESTDIR)$(DOCDIR)/docs/
+	install -m644 docs/*.md docs/dualmouse.gif $(DESTDIR)$(DOCDIR)/docs/
 	@if [ -f man/dualmouse.1 ]; then \
 		install -d $(DESTDIR)$(MANDIR) && \
 		install -m644 man/dualmouse.1 man/dualmouse-evdev.1 $(DESTDIR)$(MANDIR)/; fi

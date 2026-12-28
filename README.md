@@ -1,5 +1,9 @@
 # lefthand-mouse
 
+<p align="center">
+  <img src="docs/two-pointers.png" width="100" height="100" alt="Two mouse pointers next to each other">
+</p>
+
 Make **one** mouse left-handed (swap its left/right buttons) while leaving every
 other pointer alone — and have it work **identically on X11 and Wayland**, applied
 automatically at boot/plug-in.
@@ -8,6 +12,9 @@ Handy when you want to **offload your right hand** onto a dedicated left-side mo
 for a while: keep your normal mouse on the right, grab the left one whenever you
 like. Works great with two mice (the project was built for exactly that), but it's
 just as useful with one.
+
+On GNOME you can go one step further and give one mouse
+[its own pointer](#a-second-pointer-gnome-on-wayland), so both hands work at the same time.
 
 ```console
 $ sudo lefthand-mouse enable --click
@@ -47,7 +54,8 @@ yay -S lefthand-mouse                                                          #
 See [PUBLISHING.md](PUBLISHING.md) to set those up.
 
 **Requirements:** a systemd distro (Fedora 42+, Ubuntu, Arch, Debian…), `gcc`+`make`
-to build. No GUI, no compositor plugins.
+to build. No GUI, no compositor plugins. Only the optional second pointer needs more, see
+[below](#a-second-pointer-gnome-on-wayland).
 
 ## Usage
 
@@ -113,6 +121,31 @@ twins.
 > configured (/etc/udev/rules.d/71-lefthand-mouse.rules):
 >   left-desk (046d:c077@pci-0000:00:14.0-usb-0:5.2:1.0)  tier=T1  ACTIVE — swapped [/dev/input/event8]
 > ```
+
+## A second pointer (GNOME on Wayland)
+
+Two mice normally move one pointer. This gives one of them a pointer of its own, so you can
+point, click and scroll in two windows at the same time:
+
+```sh
+lefthand-mouse pointer enable        # without sudo; click a button on the mouse, then click once to keep it
+lefthand-mouse pointer disable       # back to one pointer
+```
+
+Log out and in once after the first `enable`. A small GNOME extension then also makes the
+wheel work in kitty, Chromium and Qt apps, and clicks and text selection in kitty.
+
+**Needs:** GNOME on Wayland (the extension: GNOME 51), a user who may read the mouse and
+write to `/dev/uinput`, and the development files of libinput and libsystemd when you build
+(Fedora: `libinput-devel systemd-devel`). `lefthand-mouse doctor` tells you what is missing.
+
+**Good to know:**
+
+- A left-handed mouse stays left-handed. A mouse on tier T3 cannot have its own pointer yet.
+- Two windows work best. Inside one window, most apps treat both pointers as one.
+- Moving a window, an open menu, and drag and drop work with one pointer at a time.
+- In kitty, Chromium and Qt apps the main pointer briefly helps with the wheel. If you click with
+  the main mouse while the other hand scrolls a Qt app, that click can land in the Qt app.
 
 ## How it works
 
